@@ -2,7 +2,7 @@ import { JwtTokenInspectorModal } from '@/components/JwtTokenInspectorModal';
 import { LoginModal } from '@/components/LoginModal';
 import { THEME_PRESETS } from '@/constants/theme';
 import { useCanteen } from '@/context/CanteenContext';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -26,7 +26,29 @@ const AVATAR_OPTIONS = [
 ];
 
 export default function PengaturanScreen() {
-  const { user, token, updateProfile, updatePassword, logout, activeTheme, themePreset, setThemePreset } = useCanteen();
+  const {
+    user,
+    token,
+    updateProfile,
+    updatePassword,
+    logout,
+    activeTheme,
+    themePreset,
+    setThemePreset,
+    resetOnboarding,
+    expoPushToken,
+    notificationPermission,
+    notificationsEnabled,
+    lastNotification,
+    setNotificationsEnabled,
+    refreshPushRegistration,
+    sendTestNotification,
+    appState,
+    lastActiveAt,
+    lastBackgroundAt,
+    appTransitionCount,
+    lastSyncedAt,
+  } = useCanteen();
 
   const [activeTab, setActiveTab] = useState<'profil' | 'tema' | 'sandi' | 'preferensi'>('profil');
   const [isJwtModalOpen, setIsJwtModalOpen] = useState(false);
@@ -58,6 +80,17 @@ export default function PengaturanScreen() {
 
   // Success Feedback
   const [feedbackMsg, setFeedbackMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [isRegisteringPush, setIsRegisteringPush] = useState(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (user) {
@@ -82,10 +115,35 @@ export default function PengaturanScreen() {
     }
   }, [user]);
 
-  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+  const showToast = useCallback((text: string, type: 'success' | 'error' = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setFeedbackMsg({ text, type });
-    setTimeout(() => setFeedbackMsg(null), 3000);
-  };
+    toastTimerRef.current = setTimeout(() => {
+      setFeedbackMsg(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  const handleRegisterPush = useCallback(async () => {
+    setIsRegisteringPush(true);
+    try {
+      const result = await refreshPushRegistration(true);
+      if (result.token) {
+        showToast('✓ Push Token berhasil diperoleh & disimpan!');
+      } else {
+        showToast(result.reason || 'Push token belum tersedia di perangkat ini.', 'error');
+      }
+    } finally {
+      setIsRegisteringPush(false);
+    }
+  }, [refreshPushRegistration, showToast]);
+
+  const handleSendTestPush = useCallback(async () => {
+    const res = await sendTestNotification('/antrean');
+    showToast(res.message, res.success ? 'success' : 'error');
+  }, [sendTestNotification, showToast]);
 
   const handleSelectAvatar = async (avatarChar: string) => {
     setSelectedAvatar(avatarChar);
@@ -185,7 +243,7 @@ export default function PengaturanScreen() {
   const themeList = Object.values(THEME_PRESETS);
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
         {/* Profile Card Header */}
@@ -592,6 +650,69 @@ export default function PengaturanScreen() {
                 />
               </View>
 
+              {/* Week 11 — Push Notification Controls */}
+              <View style={styles.switchRow}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={styles.switchTitle}>📲 Push Notification (Expo)</Text>
+                  <Text style={styles.switchDesc}>
+                    Status izin: {notificationPermission.toUpperCase()} •{' '}
+                    {expoPushToken ? 'Token tersimpan' : 'Belum ada Expo Push Token'}
+                  </Text>
+                </View>
+                <Switch
+                  value={notificationsEnabled}
+                  onValueChange={(val) => {
+                    setNotificationsEnabled(val);
+                  }}
+                  trackColor={{ false: '#cbd5e1', true: activeTheme.primary }}
+                  thumbColor="#ffffff"
+                />
+              </View>
+
+              <View style={styles.systemMetaCard}>
+                <Text style={styles.systemMetaTitle}>Expo Push Token</Text>
+                <Text style={styles.systemMetaCode} numberOfLines={2}>
+                  {expoPushToken || 'Tekan "Aktifkan & Ambil Token" pada perangkat fisik Android/iOS (Development Build).'}
+                </Text>
+                {lastNotification ? (
+                  <Text style={styles.systemMetaSub}>
+                    Notifikasi terakhir ({lastNotification.source}): {lastNotification.title}
+                  </Text>
+                ) : null}
+                <View style={styles.systemBtnRow}>
+                  <TouchableOpacity
+                    disabled={isRegisteringPush}
+                    onPress={handleRegisterPush}
+                    style={[styles.systemActionBtn, { backgroundColor: activeTheme.primary }]}>
+                    <Text style={styles.systemActionBtnText}>
+                      {isRegisteringPush ? 'Memproses...' : 'Aktifkan & Ambil Token'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={handleSendTestPush}
+                    style={[styles.systemActionBtnOutline, { borderColor: activeTheme.primary }]}>
+                    <Text style={[styles.systemActionBtnOutlineText, { color: activeTheme.primaryDark }]}>
+                      Uji Notifikasi
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Week 12 — AppState Lifecycle & AsyncStorage Persistence */}
+              <View style={styles.systemMetaCard}>
+                <Text style={styles.systemMetaTitle}>🔄 Siklus Hidup (AppState) & Persistensi</Text>
+                <Text style={styles.systemMetaSub}>
+                  Status App: {appState.toUpperCase()} • Transisi: {appTransitionCount}x
+                </Text>
+                <Text style={styles.systemMetaSub}>
+                  Terakhir Aktif: {lastActiveAt ? new Date(lastActiveAt).toLocaleTimeString('id-ID') : '-'} • Background:{' '}
+                  {lastBackgroundAt ? new Date(lastBackgroundAt).toLocaleTimeString('id-ID') : '-'}
+                </Text>
+                <Text style={styles.systemMetaSub}>
+                  Sinkron AsyncStorage: {lastSyncedAt ? new Date(lastSyncedAt).toLocaleTimeString('id-ID') : 'Memuat...'}
+                </Text>
+              </View>
+
               <TouchableOpacity
                 onPress={handleSaveProfile}
                 style={[styles.submitBtn, { backgroundColor: activeTheme.primary }]}>
@@ -600,6 +721,25 @@ export default function PengaturanScreen() {
             </View>
           </View>
         )}
+
+        {/* Tutorial Onboarding Replay Card */}
+        <TouchableOpacity
+          onPress={resetOnboarding}
+          style={[styles.replayOnboardingCard, { borderColor: activeTheme.primary }]}
+          activeOpacity={0.8}>
+          <View style={[styles.replayIconCircle, { backgroundColor: activeTheme.primarySoft }]}>
+            <Text style={{ fontSize: 20 }}>🚀</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.replayCardTitle, { color: activeTheme.primaryDark }]}>
+              Lihat Ulang Tutorial Onboarding SmartKantin
+            </Text>
+            <Text style={styles.replayCardSubtitle}>
+              Buka kembali pengenalan fitur SmartKantin (Pesan Cepat, Antrean, SmartPay)
+            </Text>
+          </View>
+          <Text style={{ fontSize: 16, color: activeTheme.primary, fontWeight: '900' }}>➔</Text>
+        </TouchableOpacity>
 
         {/* Keamanan & JWT Token Information Box */}
         <View style={styles.securityBox}>
@@ -622,7 +762,7 @@ export default function PengaturanScreen() {
           </View>
         </View>
 
-        <View style={{ height: 110 }} />
+        <View style={{ height: 28 }} />
       </ScrollView>
 
       {/* Login Modal */}
@@ -649,6 +789,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     gap: 14,
+    maxWidth: 860,
+    width: '100%',
+    alignSelf: 'center',
   },
   profileHeaderCard: {
     backgroundColor: '#ffffff',
@@ -1036,5 +1179,91 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#38bdf8',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  },
+  replayOnboardingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1.5,
+    gap: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+    marginBottom: 16,
+  },
+  replayIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  replayCardTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  replayCardSubtitle: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  systemMetaCard: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    gap: 6,
+  },
+  systemMetaTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  systemMetaCode: {
+    fontSize: 10,
+    color: '#334155',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    backgroundColor: '#ffffff',
+    padding: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  systemMetaSub: {
+    fontSize: 11,
+    color: '#475569',
+  },
+  systemBtnRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+    flexWrap: 'wrap',
+  },
+  systemActionBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  systemActionBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  systemActionBtnOutline: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    backgroundColor: '#ffffff',
+  },
+  systemActionBtnOutlineText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
 });

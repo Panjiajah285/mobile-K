@@ -1,5 +1,5 @@
 import { useCanteen } from '@/context/CanteenContext';
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -24,13 +24,29 @@ export default function AntreanScreen() {
   const [activeTab, setActiveTab] = useState<'saya' | 'semua' | 'riwayat'>('saya');
   const [searchQuery, setSearchQuery] = useState('');
   const [chimeNotice, setChimeNotice] = useState<string | null>(null);
+  const chimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const myOrders = orders.filter(
-    (o) =>
-      (!user || o.studentName.toLowerCase().includes(user.name.toLowerCase()) || o.studentClass.includes(user.username))
+  useEffect(() => {
+    return () => {
+      if (chimeTimerRef.current) {
+        clearTimeout(chimeTimerRef.current);
+        chimeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const myOrders = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          !user ||
+          o.studentName.toLowerCase().includes(user.name.toLowerCase()) ||
+          o.studentClass.includes(user.username)
+      ),
+    [orders, user]
   );
 
-  const getFilteredOrders = () => {
+  const currentList = useMemo(() => {
     let list = orders;
     if (activeTab === 'saya') {
       list = myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan');
@@ -40,21 +56,20 @@ export default function AntreanScreen() {
       list = orders.filter((o) => o.status === 'selesai' || o.status === 'dibatalkan');
     }
 
-    if (searchQuery.trim()) {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
       list = list.filter(
         (o) =>
-          o.queueNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          o.studentName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          o.items.some((i) => i.name.toLowerCase().includes(searchQuery.toLowerCase()))
+          o.queueNumber.toLowerCase().includes(q) ||
+          o.studentName.toLowerCase().includes(q) ||
+          o.items.some((i) => i.name.toLowerCase().includes(q))
       );
     }
 
     return list;
-  };
+  }, [orders, myOrders, activeTab, searchQuery]);
 
-  const currentList = getFilteredOrders();
-
-  const handleCancel = (orderId: string, queueNum: string) => {
+  const handleCancel = useCallback((orderId: string, queueNum: string) => {
     const confirmAction = () => {
       const ok = cancelOrder(orderId);
       if (ok) {
@@ -78,13 +93,19 @@ export default function AntreanScreen() {
         ]
       );
     }
-  };
+  }, [cancelOrder]);
 
-  const handlePlayChime = (queueNum: string) => {
+  const handlePlayChime = useCallback((queueNum: string) => {
+    if (chimeTimerRef.current) {
+      clearTimeout(chimeTimerRef.current);
+    }
     const notice = `🔔 [TING TUNG!] Panggilan untuk Nomor Antrean ${queueNum}! Pesanan sudah siap diambil hangat di stan kantin.`;
     setChimeNotice(notice);
-    setTimeout(() => setChimeNotice(null), 4000);
-  };
+    chimeTimerRef.current = setTimeout(() => {
+      setChimeNotice(null);
+      chimeTimerRef.current = null;
+    }, 4000);
+  }, []);
 
   const getStepIndex = (status: string) => {
     switch (status) {
@@ -119,14 +140,14 @@ export default function AntreanScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Pelacak Antrean Digital 📋</Text>
+          <Text style={styles.title}>Antrean</Text>
           <Text style={styles.subtitle}>
-            Pantau status live masak, jam pengambilan, dan tiket digital pengambilan makanan.
+            Pantau status pesananmu.
           </Text>
         </View>
 
@@ -151,7 +172,7 @@ export default function AntreanScreen() {
                 styles.tabBtnText,
                 activeTab === 'saya' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
               ]}>
-              🔥 Pesanan Saya ({myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
+              Saya ({myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
             </Text>
           </TouchableOpacity>
 
@@ -166,7 +187,7 @@ export default function AntreanScreen() {
                 styles.tabBtnText,
                 activeTab === 'semua' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
               ]}>
-              📋 Semua Antrean ({orders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
+              Semua ({orders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
             </Text>
           </TouchableOpacity>
 
@@ -181,7 +202,7 @@ export default function AntreanScreen() {
                 styles.tabBtnText,
                 activeTab === 'riwayat' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
               ]}>
-              📜 Riwayat
+              Riwayat
             </Text>
           </TouchableOpacity>
         </View>
@@ -419,7 +440,7 @@ export default function AntreanScreen() {
           })
         )}
 
-        <View style={{ height: 110 }} />
+        <View style={{ height: 28 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -434,6 +455,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     gap: 14,
+    maxWidth: 960,
+    width: '100%',
+    alignSelf: 'center',
   },
   header: {
     marginBottom: 4,

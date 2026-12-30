@@ -9,7 +9,6 @@ export function useColorScheme() {
 
   useEffect(() => {
     // Switch to the device color scheme only after the web view has hydrated.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setHasHydrated(true);
   }, []);
 

@@ -38,6 +38,13 @@
         {
           "cameraPermission": "Izinkan SmartCanteen mengakses kamera untuk mengambil foto menu kantin."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FF5E1E",
+          "defaultChannel": "orders"
+        }
       ]
     ],
     "experiments": {

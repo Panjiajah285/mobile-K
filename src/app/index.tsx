@@ -1,15 +1,16 @@
 import { JwtTokenInspectorModal } from '@/components/JwtTokenInspectorModal';
 import { LoginModal } from '@/components/LoginModal';
+import { MenuItemCard } from '@/components/MenuItemCard';
 import { MenuItemDetailModal } from '@/components/MenuItemDetailModal';
 import { ThemeModal } from '@/components/ThemeModal';
 import { TopUpModal } from '@/components/TopUpModal';
 import { MenuItem } from '@/constants/canteenData';
 import { useCanteen } from '@/context/CanteenContext';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   Alert,
-  Image,
+  FlatList,
   Modal,
   Platform,
   ScrollView,
@@ -17,54 +18,55 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const CATEGORIES = [
-  { id: 'semua', label: 'Semua Menu', icon: '🍽️', color: '#6366f1', lightBg: '#eef2ff', borderColor: '#c7d2fe' },
-  { id: 'makanan-berat', label: 'Makanan Berat', icon: '🍲', color: '#ea580c', lightBg: '#fff7ed', borderColor: '#fed7aa' },
-  { id: 'camilan', label: 'Camilan & Snack', icon: '🥟', color: '#d97706', lightBg: '#fffbeb', borderColor: '#fde68a' },
-  { id: 'minuman', label: 'Minuman Segar', icon: '🥤', color: '#0284c7', lightBg: '#f0f9ff', borderColor: '#bae6fd' },
-  { id: 'paket-hemat', label: 'Paket Hemat Combo', icon: '⭐', color: '#8b5cf6', lightBg: '#faf5ff', borderColor: '#e9d5ff' },
-  { id: 'sehat', label: 'Menu Sehat & Diet', icon: '🥗', color: '#10b981', lightBg: '#ecfdf5', borderColor: '#a7f3d0' },
+  { id: 'semua', label: 'Semua', icon: '🍽️' },
+  { id: 'makanan-berat', label: 'Makanan', icon: '🍲' },
+  { id: 'camilan', label: 'Camilan', icon: '🥟' },
+  { id: 'minuman', label: 'Minuman', icon: '🥤' },
+  { id: 'paket-hemat', label: 'Paket', icon: '⭐' },
+  { id: 'sehat', label: 'Sehat', icon: '🥗' },
 ];
 
 const QUICK_FILTERS = [
-  { id: 'all', label: '🌟 Semua' },
-  { id: 'terlaris', label: '🔥 Paling Laris' },
-  { id: 'rating', label: '⭐ Rating 4.8+' },
-  { id: 'murah', label: '💸 Di Bawah 15rb' },
-  { id: 'cepat', label: '⚡ Siap < 5 Mnt' },
+  { id: 'all', label: 'Semua' },
+  { id: 'terlaris', label: 'Terlaris' },
+  { id: 'rating', label: 'Rating 4.8+' },
+  { id: 'murah', label: 'Di bawah 15rb' },
+  { id: 'cepat', label: 'Cepat (< 5 mnt)' },
 ];
 
 const PROMO_BANNERS = [
   {
     id: 1,
-    tag: '⚡ PROMO HARI INI',
-    title: 'Diskon 20% Paket Hemat Combo!',
-    desc: 'Nasi Ayam Geprek Sambal Bawang + Es Teh Manis Jumbo hanya Rp 18.000. Kuota terbatas!',
+    tag: 'PROMO',
+    title: 'Hemat Rp 3.000 · SMARTHEMAT',
+    desc: 'Berlaku untuk semua paket favorit.',
     code: 'SMARTHEMAT',
-    bg: '#0f172a',
-    accent: '#f59e0b',
+    accent: '#FF5E1E',
+    icon: '🍱',
   },
   {
     id: 2,
-    tag: '🚀 BEBAS ANTRE',
-    title: 'Pre-Order Pagi, Ambil Pas Istirahat!',
-    desc: 'Pesan sekarang sebelum bel berbunyi. Makanan sudah siap hangat di stan pilihan Anda.',
+    tag: 'PRE-ORDER',
+    title: 'Pesan Dulu, Bebas Antre',
+    desc: 'Ambil hangat pas jam istirahat.',
     code: 'BEBASANTRE',
-    bg: '#1e1b4b',
-    accent: '#38bdf8',
+    accent: '#0284c7',
+    icon: '⏱️',
   },
   {
     id: 3,
-    tag: '💳 SMARTPAY CASHBACK',
-    title: 'Ekstra Saldo 10% Pakai RFID',
-    desc: 'Bayar otomatis tanpa uang kembalian dan nikmati poin reward setiap transaksi kantin!',
+    tag: 'SMARTPAY',
+    title: 'Cashback 10% · PAY10',
+    desc: 'Khusus pembayaran SmartPay.',
     code: 'PAY10',
-    bg: '#14271c',
-    accent: '#34d399',
+    accent: '#059669',
+    icon: '🎁',
   },
 ];
 
@@ -74,7 +76,6 @@ export default function HomeScreen() {
   const {
     user,
     role,
-    token,
     inspectMenuWithToken,
     menu,
     cart,
@@ -85,6 +86,10 @@ export default function HomeScreen() {
     balance,
     activeTheme,
   } = useCanteen();
+
+  const { width: screenWidth } = useWindowDimensions();
+  const isDesktop = screenWidth >= 1024;
+  const numColumns = isDesktop ? 3 : 2;
 
   const [selectedCategory, setSelectedCategory] = useState('semua');
   const [activeQuickFilter, setActiveQuickFilter] = useState('all');
@@ -106,69 +111,103 @@ export default function HomeScreen() {
   const [voucherCode, setVoucherCode] = useState('');
   const [appliedVoucher, setAppliedVoucher] = useState<{ code: string; discount: number } | null>(null);
 
-  const getGreeting = () => {
+  const primaryColor = activeTheme?.primary || '#FF5E1E';
+  const primaryDarkColor = activeTheme?.primaryDark || '#C2410C';
+  const primarySoftColor = activeTheme?.primarySoft || '#fff7ed';
+
+  const greeting = useMemo(() => {
     const hour = new Date().getHours();
-    if (hour >= 4 && hour < 11) return 'Selamat Pagi ☀️';
-    if (hour >= 11 && hour < 15) return 'Selamat Siang 🍛';
-    if (hour >= 15 && hour < 18) return 'Selamat Sore 🌇';
-    return 'Selamat Malam 🌙';
-  };
+    if (hour >= 4 && hour < 11) return 'Selamat Pagi';
+    if (hour >= 11 && hour < 15) return 'Selamat Siang';
+    if (hour >= 15 && hour < 18) return 'Selamat Sore';
+    return 'Selamat Malam';
+  }, []);
 
-  const filteredMenu = menu.filter((item) => {
-    const matchesCategory = selectedCategory === 'semua' || item.category === selectedCategory;
-    const matchesSearch =
-      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.stan.toLowerCase().includes(searchQuery.toLowerCase());
+  const filteredMenu = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return menu.filter((item) => {
+      const matchesCategory = selectedCategory === 'semua' || item.category === selectedCategory;
+      const matchesSearch =
+        item.name.toLowerCase().includes(q) ||
+        item.stan.toLowerCase().includes(q);
 
-    let matchesQuick = true;
-    if (activeQuickFilter === 'terlaris') {
-      matchesQuick = item.soldCount >= 50 || item.tags.includes('Terlaris') || item.tags.includes('Top Choice');
-    } else if (activeQuickFilter === 'rating') {
-      matchesQuick = item.rating >= 4.8;
-    } else if (activeQuickFilter === 'murah') {
-      matchesQuick = item.price <= 15000;
-    } else if (activeQuickFilter === 'cepat') {
-      matchesQuick = item.prepTime.includes('2') || item.prepTime.includes('3') || item.prepTime.includes('5');
+      let matchesQuick = true;
+      if (activeQuickFilter === 'terlaris') {
+        matchesQuick = item.soldCount >= 50 || item.tags.includes('Terlaris') || item.tags.includes('Top Choice');
+      } else if (activeQuickFilter === 'rating') {
+        matchesQuick = item.rating >= 4.8;
+      } else if (activeQuickFilter === 'murah') {
+        matchesQuick = item.price <= 15000;
+      } else if (activeQuickFilter === 'cepat') {
+        matchesQuick = item.prepTime.includes('2') || item.prepTime.includes('3') || item.prepTime.includes('5');
+      }
+
+      return matchesCategory && matchesSearch && matchesQuick;
+    });
+  }, [menu, selectedCategory, searchQuery, activeQuickFilter]);
+
+  // Pad baris terakhir grid agar kartu tetap proporsional di FlatList multi-kolom
+  const gridData = useMemo(() => {
+    const items: (MenuItem | null)[] = [...filteredMenu];
+    const remainder = items.length % numColumns;
+    if (remainder !== 0) {
+      const padCount = numColumns - remainder;
+      for (let i = 0; i < padCount; i++) {
+        items.push(null);
+      }
     }
+    return items;
+  }, [filteredMenu, numColumns]);
 
-    return matchesCategory && matchesSearch && matchesQuick;
-  });
+  const cartQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of cart) {
+      map.set(c.id, c.qty);
+    }
+    return map;
+  }, [cart]);
 
-  const cartTotalCount = cart.reduce((sum, item) => sum + item.qty, 0);
-  const rawCartTotalPrice = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const cartTotalCount = useMemo(
+    () => cart.reduce((sum, item) => sum + item.qty, 0),
+    [cart]
+  );
+  const rawCartTotalPrice = useMemo(
+    () => cart.reduce((sum, item) => sum + item.price * item.qty, 0),
+    [cart]
+  );
   const discountAmount = appliedVoucher ? appliedVoucher.discount : 0;
   const cartTotalPrice = Math.max(0, rawCartTotalPrice - discountAmount);
   const isBalanceInsufficient = paymentMethod.includes('SmartPay') && balance < cartTotalPrice;
 
-  const handleApplyVoucher = () => {
+  const handleApplyVoucher = useCallback(() => {
     const code = voucherCode.trim().toUpperCase();
     if (!code) return;
 
     if (code === 'SMARTHEMAT') {
       setAppliedVoucher({ code: 'SMARTHEMAT', discount: 3000 });
-      const msg = 'Voucher SMARTHEMAT berhasil digunakan! Potongan diskon Rp 3.000.';
+      const msg = 'Voucher SMARTHEMAT aktif! Potongan Rp 3.000.';
       if (Platform.OS === 'web') alert(msg);
       else Alert.alert('Voucher Berhasil 🎉', msg);
     } else if (code === 'PAY10') {
       const discount = Math.round(rawCartTotalPrice * 0.1);
       setAppliedVoucher({ code: 'PAY10', discount });
-      const msg = `Voucher PAY10 berhasil digunakan! Cashback diskon 10% (Rp ${discount.toLocaleString('id-ID')}).`;
+      const msg = `Voucher PAY10 aktif! Cashback 10% (Rp ${discount.toLocaleString('id-ID')}).`;
       if (Platform.OS === 'web') alert(msg);
       else Alert.alert('Voucher Berhasil 🎉', msg);
     } else {
-      const msg = 'Kode voucher tidak valid atau sudah kadaluarsa. Coba gunakan SMARTHEMAT.';
+      const msg = 'Kode voucher tidak valid. Gunakan SMARTHEMAT atau PAY10.';
       if (Platform.OS === 'web') alert(msg);
       else Alert.alert('Voucher Tidak Valid', msg);
     }
-  };
+  }, [voucherCode, rawCartTotalPrice]);
 
-  const handleSimulateCardTap = () => {
-    const msg = `📡 Kartu RFID SmartPay (${user?.name || 'Siswa'}) terdeteksi di scanner kasir!\nSinyal: Kuat (NFC Aktif)\nSaldo Terdaftar: Rp ${balance.toLocaleString('id-ID')}`;
+  const handleSimulateCardTap = useCallback(() => {
+    const msg = `📡 Kartu RFID SmartPay (${user?.name || 'Siswa'}) terdeteksi di mesin kasir!\nSinyal: Kuat (NFC Aktif)\nSaldo Terdaftar: Rp ${balance.toLocaleString('id-ID')}`;
     if (Platform.OS === 'web') alert(msg);
     else Alert.alert('NFC SmartPay Terbaca ⚡', msg);
-  };
+  }, [user?.name, balance]);
 
-  const handleCheckout = () => {
+  const handleCheckout = useCallback(() => {
     if (cart.length === 0) return;
 
     if (isBalanceInsufficient) {
@@ -183,394 +222,313 @@ export default function HomeScreen() {
     setAppliedVoucher(null);
     setVoucherCode('');
 
-    const successMsg = `Pesanan Berhasil Disimpan!\nNomor Antrean Anda: ${queueNum}.\nSilakan pantau perkembangan pesanan Anda di tab Status Antrean.`;
+    const successMsg = `Pesanan Berhasil Disimpan!\nNomor Antrean Anda: ${queueNum}.\nSilakan pantau pesanan Anda di tab Antrean.`;
     if (Platform.OS === 'web') alert(successMsg);
     else Alert.alert('Pesanan Diterima 🎉', successMsg);
-  };
+  }, [cart.length, isBalanceInsufficient, checkout, paymentMethod, pickupSlot, user?.name, user?.detail, discountAmount]);
 
-  const handleInspectMenu = async (item: typeof menu[0]) => {
-    const res = await inspectMenuWithToken(item.id);
-    const alertMsg = res.success
-      ? `✅ [200 OK] Akses Endpoint Menu Berhasil Terverifikasi!\n\n• Endpoint: GET /api/menu/${item.id}\n• Authorization: Bearer ${token?.substring(0, 24)}...\n• Menu: ${res.data?.name}\n• Harga: Rp ${res.data?.price.toLocaleString('id-ID')}`
-      : `❌ [${res.status} Unauthorized]\n\n${res.message}`;
+  const handleInspectMenu = useCallback(async (item: MenuItem) => {
+    try {
+      const res = await inspectMenuWithToken(item.id);
+      if (res.success && res.data) {
+        const info = `Menu: ${res.data.name}\nHarga: Rp ${res.data.price.toLocaleString('id-ID')}\nStan: ${res.data.stan}\nStok: ${res.data.stock} porsi\nToken JWT Bearer: Terverifikasi Valid`;
+        if (Platform.OS === 'web') alert(info);
+        else Alert.alert('Detail API Menu (JWT) 🔑', info);
+      }
+    } catch {
+      // ignore
+    }
+  }, [inspectMenuWithToken]);
 
-    if (Platform.OS === 'web') alert(alertMsg);
-    else Alert.alert('Verifikasi JWT Endpoint Menu', alertMsg);
-  };
+  const handleOpenDetail = useCallback((item: MenuItem) => {
+    setDetailModalItem(item);
+  }, []);
 
-  const getRibbonForCategory = (cat: string, stock: number) => {
-    if (stock === 0) return { label: '❌ HABIS', bg: '#ef4444' };
-    if (stock <= 5) return { label: '⚡ SISA ' + stock, bg: '#f59e0b' };
+  const getRibbonForCategory = useCallback((cat: string, stock: number) => {
+    if (stock === 0) return { label: 'HABIS', bg: '#ef4444' };
+    if (stock <= 5) return { label: `SISA ${stock}`, bg: '#f59e0b' };
     switch (cat) {
       case 'paket-hemat':
-        return { label: '⭐ COMBO HEMAT', bg: '#8b5cf6' };
+        return { label: 'COMBO', bg: '#8b5cf6' };
       case 'makanan-berat':
-        return { label: '🔥 BEST SELLER', bg: activeTheme.primary };
+        return { label: 'FAVORIT', bg: primaryColor };
       case 'minuman':
-        return { label: '❄️ DINGIN SEGAR', bg: '#0284c7' };
+        return { label: 'SEGAR', bg: '#0284c7' };
       case 'sehat':
-        return { label: '🥗 SEHAT & FIT', bg: '#10b981' };
-      case 'camilan':
-        return { label: '🥟 KRISPI GURIH', bg: '#d97706' };
+        return { label: 'SEHAT', bg: '#10b981' };
       default:
-        return { label: '✨ PILIHAN SISWA', bg: '#6366f1' };
+        return null;
     }
-  };
+  }, [primaryColor]);
 
   const currentPromo = PROMO_BANNERS[promoIndex];
 
+  const renderMenuItem = useCallback(
+    ({ item }: { item: MenuItem | null }) => {
+      if (!item) {
+        return <View style={{ flex: 1 }} />;
+      }
+      return (
+        <MenuItemCard
+          item={item}
+          cartQty={cartQtyMap.get(item.id) ?? 0}
+          primaryColor={primaryColor}
+          ribbon={getRibbonForCategory(item.category, item.stock)}
+          onPressDetail={handleOpenDetail}
+          onLongPressInspect={handleInspectMenu}
+          onAdd={addToCart}
+          onUpdateQty={updateCartQty}
+        />
+      );
+    },
+    [cartQtyMap, primaryColor, getRibbonForCategory, handleOpenDetail, handleInspectMenu, addToCart, updateCartQty]
+  );
+
+  const keyExtractor = useCallback((item: MenuItem | null, index: number) => (item ? item.id : `spacer-${index}`), []);
+
   return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-
-        {/* Top Header Row with Time Greeting & Profile Navigation */}
-        <View style={styles.topHeader}>
-          <View style={styles.greetingGroup}>
-            <Text style={styles.greetingText}>{getGreeting()}</Text>
-            <Text style={styles.greetingName}>{user ? user.name : 'Siswa Tamu'} 👋</Text>
-            <View style={styles.roleTag}>
-              <View style={[styles.roleDot, { backgroundColor: activeTheme.primary }]} />
-              <Text style={styles.roleTagText}>
-                {user ? (user.role === 'siswa' ? 'Siswa Terverifikasi • XII MIPA 2' : 'Pengelola Stan Kantin') : 'Tamu'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.topHeaderActions}>
-            <TouchableOpacity
-              onPress={() => setIsThemeModalOpen(true)}
-              style={[styles.themeSwitcherBtn, { borderColor: activeTheme.primary, backgroundColor: activeTheme.primarySoft }]}>
-              <Text style={[styles.themeSwitcherText, { color: activeTheme.primaryDark }]}>
-                {activeTheme.icon} {activeTheme.name}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => router.push('/pengaturan' as any)}
-              style={styles.profileAvatarBox}>
-              <Text style={styles.profileAvatarIcon}>{user?.avatar || (user?.role === 'pengelola' ? '👨‍🍳' : '🎓')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Virtual RFID SmartPay Card */}
-        {role === 'siswa' && (
-          <View style={[styles.virtualCard, { borderColor: activeTheme.primary }]}>
-            {/* Holographic Chip & Brand */}
-            <View style={styles.cardHeaderRow}>
-              <View style={styles.cardChipBadge}>
-                <Text style={styles.cardChipIcon}>💳</Text>
-                <Text style={styles.cardChipText}>SmartPay RFID</Text>
-                <Text style={styles.nfcIcon}>📡</Text>
-              </View>
-
-              <TouchableOpacity onPress={() => setIsJwtModalOpen(true)} style={styles.jwtMiniBadge}>
-                <Text style={styles.jwtMiniDot}>●</Text>
-                <Text style={styles.jwtMiniText}>JWT Sesi Aktif</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Balance & Visibility Toggle */}
-            <View style={styles.balanceRow}>
-              <View>
-                <Text style={styles.balanceLabel}>SALDO KARTU SISWA</Text>
-                <Text style={styles.balanceValue}>
-                  {isBalanceHidden ? 'Rp ••••••••' : `Rp ${balance.toLocaleString('id-ID')}`}
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <FlatList
+        key={`menu-grid-${numColumns}`}
+        data={gridData}
+        numColumns={numColumns}
+        keyExtractor={keyExtractor}
+        renderItem={renderMenuItem}
+        showsVerticalScrollIndicator={false}
+        removeClippedSubviews={Platform.OS !== 'web'}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={7}
+        columnWrapperStyle={styles.menuGridColumnWrapper}
+        contentContainerStyle={[
+          styles.scrollContent,
+          cartTotalCount > 0 && { paddingBottom: 96 },
+        ]}
+        ListHeaderComponent={
+          <View style={styles.listHeaderStack}>
+            {/* 1. Header Minimalis */}
+            <View style={styles.headerRow}>
+              <View style={styles.greetingBox}>
+                <Text style={styles.greetingSubtext}>{greeting}</Text>
+                <Text style={styles.greetingName} numberOfLines={1}>
+                  {user ? user.name : 'Tamu'}
                 </Text>
               </View>
 
-              <TouchableOpacity
-                onPress={() => setIsBalanceHidden(!isBalanceHidden)}
-                style={styles.eyeBtn}>
-                <Text style={styles.eyeBtnText}>{isBalanceHidden ? '👁️ Tampilkan' : '🙈 Sembunyikan'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Card Holder & Quick Actions */}
-            <View style={styles.cardFooterRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.cardHolderLabel}>PEMEGANG KARTU</Text>
-                <Text style={styles.cardHolderName} numberOfLines={1}>
-                  {user ? user.name : 'Natania Oktaviani'} • {user?.nim || '202610192'}
-                </Text>
-              </View>
-
-              <View style={styles.cardActionGroup}>
+              <View style={styles.headerRightActions}>
                 <TouchableOpacity
-                  onPress={handleSimulateCardTap}
-                  style={styles.tapNfcBtn}>
-                  <Text style={styles.tapNfcBtnText}>⚡ Tap</Text>
+                  onPress={() => setIsThemeModalOpen(true)}
+                  style={styles.headerCircleBtn}
+                  accessibilityLabel="Ganti Tema">
+                  <Text style={{ fontSize: 15 }}>{activeTheme?.icon || '🎨'}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => setIsTopUpModalOpen(true)}
-                  style={[styles.topUpBtn, { backgroundColor: activeTheme.primary }]}>
-                  <Text style={styles.topUpBtnText}>+ Isi Saldo</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        )}
-
-        {/* Dynamic Daily Promo Carousel */}
-        <TouchableOpacity
-          activeOpacity={0.9}
-          onPress={() => {
-            if (currentPromo.code === 'SMARTHEMAT') {
-              setVoucherCode('SMARTHEMAT');
-              setIsCartVisible(true);
-            } else {
-              setPromoIndex((prev) => (prev + 1) % PROMO_BANNERS.length);
-            }
-          }}
-          style={[styles.promoBannerCard, { backgroundColor: currentPromo.bg }]}>
-          <View style={styles.promoContent}>
-            <View style={styles.promoTagRow}>
-              <View style={[styles.promoTagPill, { backgroundColor: currentPromo.accent }]}>
-                <Text style={styles.promoTagText}>{currentPromo.tag}</Text>
-              </View>
-              <Text style={styles.promoTapHint}>Ketuk untuk geser promo ➔</Text>
-            </View>
-
-            <Text style={styles.promoTitle}>{currentPromo.title}</Text>
-            <Text style={styles.promoDesc}>{currentPromo.desc}</Text>
-
-            <View style={styles.promoDotsRow}>
-              {PROMO_BANNERS.map((_, idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.promoDot,
-                    idx === promoIndex && [styles.promoDotActive, { backgroundColor: currentPromo.accent }],
-                  ]}
-                />
-              ))}
-            </View>
-          </View>
-        </TouchableOpacity>
-
-        {/* Search Input Bar */}
-        <View style={styles.searchContainer}>
-          <Text style={styles.searchIcon}>🔍</Text>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Cari ayam geprek, es teh, bakso, stan kantin..."
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholderTextColor="#94a3b8"
-          />
-          {searchQuery !== '' && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} style={styles.searchClearBtn}>
-              <Text style={{ color: '#64748b', fontWeight: 'bold' }}>✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Quick Filter Chips */}
-        <View style={styles.quickFiltersRow}>
-          {QUICK_FILTERS.map((qf) => {
-            const isQfActive = activeQuickFilter === qf.id;
-            return (
-              <TouchableOpacity
-                key={qf.id}
-                onPress={() => setActiveQuickFilter(qf.id)}
-                style={[
-                  styles.quickFilterChip,
-                  isQfActive && { backgroundColor: activeTheme.primary, borderColor: activeTheme.primary },
-                ]}>
-                <Text
-                  style={[
-                    styles.quickFilterChipText,
-                    isQfActive && { color: '#ffffff' },
-                  ]}>
-                  {qf.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Vibrant Category Filter Horizontal Scroll */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.categoryScroll}
-          contentContainerStyle={styles.categoryContainer}>
-          {CATEGORIES.map((cat) => {
-            const isActive = selectedCategory === cat.id;
-            return (
-              <TouchableOpacity
-                key={cat.id}
-                onPress={() => setSelectedCategory(cat.id)}
-                style={[
-                  styles.categoryPill,
-                  {
-                    borderColor: isActive ? activeTheme.primary : cat.borderColor,
-                    backgroundColor: isActive ? activeTheme.primary : cat.lightBg,
-                  },
-                ]}>
-                <Text style={styles.categoryIcon}>{cat.icon}</Text>
-                <Text
-                  style={[
-                    styles.categoryText,
-                    { color: isActive ? '#ffffff' : cat.color },
-                    isActive && styles.categoryTextActive,
-                  ]}>
-                  {cat.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {/* Section Header */}
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>Pilihan Menu Kantin 🍱</Text>
-            <Text style={styles.sectionSubtitle}>
-              Menampilkan {filteredMenu.length} makanan & minuman siap saji
-            </Text>
-          </View>
-        </View>
-
-        {/* Menu Items Grid */}
-        <View style={styles.menuGrid}>
-          {filteredMenu.map((item) => {
-            const ribbon = getRibbonForCategory(item.category, item.stock);
-            const inCart = cart.find((c) => c.id === item.id);
-
-            return (
-              <TouchableOpacity
-                key={item.id}
-                activeOpacity={0.9}
-                onPress={() => setDetailModalItem(item)}
-                style={styles.card}>
-                <View style={styles.cardImageContainer}>
-                  <Image
-                    source={typeof item.image === 'string' ? { uri: item.image } : item.image}
-                    style={styles.cardImage}
-                    resizeMode="cover"
-                  />
-
-                  {/* Top Floating Promo Ribbon */}
-                  <View style={[styles.ribbonBadge, { backgroundColor: ribbon.bg }]}>
-                    <Text style={styles.ribbonBadgeText}>{ribbon.label}</Text>
-                  </View>
-
-                  {/* Rating Badge */}
-                  <View style={styles.ratingBadge}>
-                    <Text style={styles.ratingText}>⭐ {item.rating.toFixed(1)}</Text>
-                  </View>
-
-                  {/* Stock Indicator */}
-                  <View
-                    style={[
-                      styles.stockBadge,
-                      item.stock === 0
-                        ? styles.stockBadgeOut
-                        : item.stock <= 5
-                        ? styles.stockBadgeLow
-                        : styles.stockBadgeOk,
-                    ]}>
-                    <Text style={styles.stockBadgeText}>
-                      {item.stock === 0 ? 'Habis' : `Sisa ${item.stock}`}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.cardContent}>
-                  <View style={styles.stanRow}>
-                    <Text style={[styles.cardStan, { color: activeTheme.primaryDark }]}>
-                      🏪 {item.stan}
-                    </Text>
-                    <View style={styles.prepTimeBadge}>
-                      <Text style={styles.prepTimeText}>⏱️ {item.prepTime}</Text>
-                    </View>
-                  </View>
-
-                  <Text style={styles.cardTitle}>{item.name}</Text>
-                  <Text style={styles.cardDesc} numberOfLines={2}>
-                    {item.description}
+                  onPress={() => router.push('/pengaturan' as any)}
+                  style={styles.avatarCircle}
+                  accessibilityLabel="Buka Profil">
+                  <Text style={{ fontSize: 17 }}>
+                    {user?.avatar || (user?.role === 'pengelola' ? '👨‍🍳' : '🎓')}
                   </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
 
-                  {/* Tags */}
-                  {item.tags && item.tags.length > 0 && (
-                    <View style={styles.tagsRow}>
-                      {item.tags.map((tag, tIdx) => (
-                        <View key={tIdx} style={styles.tagChip}>
-                          <Text style={styles.tagChipText}>{tag}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
+            {/* 2. SmartPay Compact Wallet */}
+            {role === 'siswa' && (
+              <View style={styles.smartPayCard}>
+                <TouchableOpacity
+                  style={styles.smartPayLeft}
+                  activeOpacity={0.8}
+                  onPress={handleSimulateCardTap}
+                  onLongPress={() => setIsJwtModalOpen(true)}>
+                  <Text style={styles.smartPayBrandTitle}>SmartPay</Text>
+                  <View style={styles.smartPayBalanceRow}>
+                    <Text style={styles.smartPayBalanceValue}>
+                      {isBalanceHidden ? 'Rp ••••••' : `Rp ${balance.toLocaleString('id-ID')}`}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => setIsBalanceHidden(!isBalanceHidden)}
+                      hitSlop={8}
+                      style={styles.eyeToggleBtn}>
+                      <Text style={styles.eyeToggleText}>{isBalanceHidden ? '👁️' : '🙈'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </TouchableOpacity>
 
-                  <View style={styles.cardFooter}>
-                    <View>
-                      <Text style={styles.cardPriceLabel}>Harga Porsi</Text>
-                      <Text style={[styles.cardPrice, { color: activeTheme.primary }]}>
-                        Rp {item.price.toLocaleString('id-ID')}
-                      </Text>
-                    </View>
+                <View style={styles.smartPayRightActions}>
+                  <TouchableOpacity
+                    onPress={() => router.push('/antrean' as any)}
+                    style={styles.riwayatBtn}
+                    activeOpacity={0.8}>
+                    <Text style={styles.riwayatBtnText}>Riwayat</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setIsTopUpModalOpen(true)}
+                    style={[styles.topUpPillBtn, { backgroundColor: primaryColor }]}
+                    activeOpacity={0.85}>
+                    <Text style={styles.topUpPillText}>+ Isi Saldo</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
 
-                    <View style={styles.cardActionsRow}>
-                      <TouchableOpacity
-                        onPress={() => handleInspectMenu(item)}
-                        style={styles.testApiBtn}>
-                        <Text style={styles.testApiBtnText}>🔑 JWT</Text>
-                      </TouchableOpacity>
-
-                      {inCart ? (
-                        <View style={[styles.stepperInCard, { borderColor: activeTheme.primary }]}>
-                          <TouchableOpacity
-                            onPress={() => updateCartQty(item.id, inCart.qty - 1)}
-                            style={styles.stepperBtn}>
-                            <Text style={[styles.stepperBtnText, { color: activeTheme.primary }]}>-</Text>
-                          </TouchableOpacity>
-                          <Text style={styles.stepperQtyText}>{inCart.qty}</Text>
-                          <TouchableOpacity
-                            onPress={() => updateCartQty(item.id, inCart.qty + 1)}
-                            style={styles.stepperBtn}>
-                            <Text style={[styles.stepperBtnText, { color: activeTheme.primary }]}>+</Text>
-                          </TouchableOpacity>
-                        </View>
-                      ) : (
-                        <TouchableOpacity
-                          disabled={item.stock === 0}
-                          onPress={() => addToCart(item)}
-                          style={[
-                            styles.addBtn,
-                            { backgroundColor: activeTheme.primary },
-                            item.stock === 0 && styles.addBtnDisabled,
-                          ]}>
-                          <Text style={styles.addBtnText}>
-                            {item.stock === 0 ? 'Habis' : '+ Pesan'}
-                          </Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
+            {/* 3. Banner Promo Ringkas */}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => {
+                if (currentPromo.code === 'SMARTHEMAT') {
+                  setVoucherCode('SMARTHEMAT');
+                  setIsCartVisible(true);
+                } else {
+                  setPromoIndex((prev) => (prev + 1) % PROMO_BANNERS.length);
+                }
+              }}
+              style={styles.promoCard}>
+              <View style={styles.promoLeftContent}>
+                <Text style={[styles.promoTagText, { color: primaryDarkColor }]}>
+                  {currentPromo.tag}
+                </Text>
+                <Text style={styles.promoHeading} numberOfLines={1}>
+                  {currentPromo.title}
+                </Text>
+                <View style={styles.promoCtaRow}>
+                  <View style={[styles.promoCtaBtn, { backgroundColor: primaryColor }]}>
+                    <Text style={styles.promoCtaBtnText}>Pakai</Text>
+                  </View>
+                  <View style={styles.promoDotsContainer}>
+                    {PROMO_BANNERS.map((_, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.promoMiniDot,
+                          idx === promoIndex && [styles.promoMiniDotActive, { backgroundColor: primaryColor }],
+                        ]}
+                      />
+                    ))}
                   </View>
                 </View>
+              </View>
+              <View style={styles.promoRightVisual}>
+                <View style={[styles.promoIconCircle, { backgroundColor: primarySoftColor }]}>
+                  <Text style={{ fontSize: 30 }}>{currentPromo.icon}</Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            {/* 4. Search & Kategori */}
+            <View style={styles.searchBarWrapper}>
+              <Text style={styles.searchBarIcon}>🔍</Text>
+              <TextInput
+                style={styles.searchBarInput}
+                placeholder="Cari makanan atau minuman..."
+                placeholderTextColor="#94a3b8"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+              />
+            {searchQuery !== '' && (
+              <TouchableOpacity onPress={() => setSearchQuery('')} style={styles.clearSearchBtn}>
+                <Text style={{ color: '#64748b', fontSize: 12, fontWeight: 'bold' }}>✕</Text>
               </TouchableOpacity>
-            );
-          })}
-        </View>
+            )}
+          </View>
 
-        <View style={{ height: 110 }} />
-      </ScrollView>
+          {/* Kategori Menu (Clean Horizontal Chips) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoriesScrollContent}
+            style={styles.categoriesScroll}>
+            {CATEGORIES.map((cat) => {
+              const isActive = selectedCategory === cat.id;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  onPress={() => setSelectedCategory(cat.id)}
+                  style={[
+                    styles.categoryChip,
+                    isActive
+                      ? [styles.categoryChipActive, { backgroundColor: primaryColor, borderColor: primaryColor }]
+                      : styles.categoryChipInactive,
+                  ]}
+                  activeOpacity={0.8}>
+                  <Text style={styles.categoryChipIcon}>{cat.icon}</Text>
+                  <Text
+                    style={[
+                      styles.categoryChipText,
+                      isActive ? styles.categoryChipTextActive : styles.categoryChipTextInactive,
+                    ]}>
+                    {cat.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
-      {/* Floating Bottom Cart Bar */}
-      {cartTotalCount > 0 && (
-        <View style={[styles.floatingCartBar, { backgroundColor: '#0f172a' }]}>
-          <View>
-            <Text style={styles.cartBarCount}>🛒 {cartTotalCount} Item di Keranjang</Text>
-            <Text style={styles.cartBarPrice}>
-              Total: Rp {cartTotalPrice.toLocaleString('id-ID')}
+          {/* Quick Filters (Paling Laris, Rating, Harga) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickFiltersContent}
+            style={styles.quickFiltersScroll}>
+            {QUICK_FILTERS.map((qf) => {
+              const isActive = activeQuickFilter === qf.id;
+              return (
+                <TouchableOpacity
+                  key={qf.id}
+                  onPress={() => setActiveQuickFilter(qf.id)}
+                  style={[
+                    styles.quickFilterPill,
+                    isActive && [styles.quickFilterPillActive, { borderColor: primaryColor, backgroundColor: primarySoftColor }],
+                  ]}
+                  activeOpacity={0.8}>
+                  <Text
+                    style={[
+                      styles.quickFilterText,
+                      isActive && { color: primaryDarkColor, fontWeight: '800' },
+                    ]}>
+                    {qf.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* Section Header */}
+          <View style={styles.menuSectionHeaderRow}>
+            <Text style={styles.menuSectionTitle}>Menu</Text>
+            <Text style={styles.menuSectionSubtitle}>
+              {filteredMenu.length} tersedia
             </Text>
           </View>
+        </View>
+        }
+      />
+
+      {/* Compact Bottom Cart Bar — selalu tepat di atas bottom tab bar */}
+      {cartTotalCount > 0 && (
+        <View style={styles.floatingCartContainer}>
           <TouchableOpacity
             onPress={() => setIsCartVisible(true)}
-            style={[styles.checkoutBarBtn, { backgroundColor: activeTheme.primary }]}>
-            <Text style={styles.checkoutBarBtnText}>Lihat & Checkout ➔</Text>
+            activeOpacity={0.9}
+            style={styles.floatingCartInner}>
+            <View style={styles.floatingCartLeft}>
+              <View style={[styles.cartBadgeInline, { backgroundColor: primaryColor }]}>
+                <Text style={styles.cartBadgeInlineText}>{cartTotalCount}</Text>
+              </View>
+              <View>
+                <Text style={styles.cartTotalText}>
+                  Rp {cartTotalPrice.toLocaleString('id-ID')}
+                </Text>
+                <Text style={styles.cartItemsCountText}>
+                  {cartTotalCount} item
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.checkoutMainBtn, { backgroundColor: primaryColor }]}>
+              <Text style={styles.checkoutMainBtnText}>Lihat Pesanan →</Text>
+            </View>
           </TouchableOpacity>
         </View>
       )}
@@ -581,8 +539,8 @@ export default function HomeScreen() {
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>Keranjang Pesanan 🛒</Text>
-                <Text style={styles.modalSubtitle}>{cartTotalCount} item siap di-checkout</Text>
+                <Text style={styles.modalTitle}>Rincian Pesanan</Text>
+                <Text style={styles.modalSubtitle}>{cartTotalCount} item siap diantar / diambil</Text>
               </View>
               <TouchableOpacity onPress={() => setIsCartVisible(false)} style={styles.modalCloseBtn}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -595,8 +553,8 @@ export default function HomeScreen() {
                   <View style={styles.cartRowTop}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.cartItemTitle}>{cartItem.name}</Text>
-                      <Text style={[styles.cartItemPrice, { color: activeTheme.primary }]}>
-                        Rp {cartItem.price.toLocaleString('id-ID')} / porsi
+                      <Text style={[styles.cartItemPrice, { color: primaryColor }]}>
+                        Rp {cartItem.price.toLocaleString('id-ID')}
                       </Text>
                     </View>
 
@@ -622,14 +580,14 @@ export default function HomeScreen() {
                     </Text>
                   </View>
 
-                  {/* Notes / Special Instructions per Item */}
+                  {/* Notes per Item */}
                   <View style={styles.notesSection}>
                     <View style={styles.notesHeaderRow}>
-                      <Text style={styles.notesLabel}>📝 Catatan Khusus untuk Dapur:</Text>
+                      <Text style={styles.notesLabel}>Catatan Stan:</Text>
                       {editingNoteItemId !== cartItem.id && (
                         <TouchableOpacity onPress={() => setEditingNoteItemId(cartItem.id)}>
-                          <Text style={[styles.editNoteBtnText, { color: activeTheme.primary }]}>
-                            {cartItem.note ? 'Ubah Catatan' : '+ Tambah Catatan'}
+                          <Text style={[styles.editNoteBtnText, { color: primaryColor }]}>
+                            {cartItem.note ? 'Ubah' : '+ Tambah Catatan'}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -639,7 +597,7 @@ export default function HomeScreen() {
                       <View style={styles.noteInputBox}>
                         <TextInput
                           style={styles.noteInput}
-                          placeholder="Contoh: jangan pedas, kuah dipisah, es sedikit..."
+                          placeholder="Contoh: jangan pedas, kuah dipisah..."
                           placeholderTextColor="#94a3b8"
                           value={cartItem.note || ''}
                           onChangeText={(txt) => updateCartItemNote(cartItem.id, txt)}
@@ -659,14 +617,14 @@ export default function HomeScreen() {
                         </View>
                         <TouchableOpacity
                           onPress={() => setEditingNoteItemId(null)}
-                          style={[styles.saveNoteBtn, { backgroundColor: activeTheme.primary }]}>
+                          style={[styles.saveNoteBtn, { backgroundColor: primaryColor }]}>
                           <Text style={styles.saveNoteBtnText}>✓ Simpan Catatan</Text>
                         </TouchableOpacity>
                       </View>
                     ) : cartItem.note ? (
                       <Text style={styles.noteSavedText}>&quot;{cartItem.note}&quot;</Text>
                     ) : (
-                      <Text style={styles.noNotePlaceholder}>Tidak ada permintaan khusus</Text>
+                      <Text style={styles.noNotePlaceholder}>Tidak ada catatan khusus</Text>
                     )}
                   </View>
                 </View>
@@ -676,11 +634,11 @@ export default function HomeScreen() {
 
               {/* Voucher Code Box */}
               <View style={styles.voucherBox}>
-                <Text style={styles.formLabel}>Kode Voucher Promo 🎟️</Text>
+                <Text style={styles.formLabel}>Kode Voucher Promo</Text>
                 <View style={styles.voucherInputRow}>
                   <TextInput
                     style={styles.voucherInput}
-                    placeholder="Masukkan kode promo (misal: SMARTHEMAT)"
+                    placeholder="Masukkan voucher (SMARTHEMAT)"
                     placeholderTextColor="#94a3b8"
                     value={voucherCode}
                     onChangeText={setVoucherCode}
@@ -688,7 +646,7 @@ export default function HomeScreen() {
                   />
                   <TouchableOpacity
                     onPress={handleApplyVoucher}
-                    style={[styles.voucherApplyBtn, { backgroundColor: activeTheme.primary }]}>
+                    style={[styles.voucherApplyBtn, { backgroundColor: primaryColor }]}>
                     <Text style={styles.voucherApplyBtnText}>Gunakan</Text>
                   </TouchableOpacity>
                 </View>
@@ -699,13 +657,13 @@ export default function HomeScreen() {
                       ✓ Voucher {appliedVoucher.code} Aktif (-Rp {appliedVoucher.discount.toLocaleString('id-ID')})
                     </Text>
                     <TouchableOpacity onPress={() => setAppliedVoucher(null)}>
-                      <Text style={styles.removeVoucherText}>✕ Hapus</Text>
+                      <Text style={styles.removeVoucherText}>✕</Text>
                     </TouchableOpacity>
                   </View>
                 )}
               </View>
 
-              <Text style={styles.formLabel}>Pilih Jam Pengambilan di Stan ⏱️</Text>
+              <Text style={styles.formLabel}>Waktu Pengambilan di Stan</Text>
               {[
                 'Istirahat 1 (09.45 - 10.15)',
                 'Istirahat 2 (12.00 - 12.30)',
@@ -717,17 +675,17 @@ export default function HomeScreen() {
                   style={[
                     styles.optionPill,
                     pickupSlot === slot && {
-                      backgroundColor: activeTheme.primarySoft,
-                      borderColor: activeTheme.primary,
+                      backgroundColor: primarySoftColor,
+                      borderColor: primaryColor,
                     },
                   ]}>
-                  <Text style={pickupSlot === slot ? [styles.optionTextActive, { color: activeTheme.primaryDark }] : styles.optionText}>
+                  <Text style={pickupSlot === slot ? [styles.optionTextActive, { color: primaryDarkColor }] : styles.optionText}>
                     {pickupSlot === slot ? '🔘 ' : '⚪ '} {slot}
                   </Text>
                 </TouchableOpacity>
               ))}
 
-              <Text style={[styles.formLabel, { marginTop: 14 }]}>Metode Pembayaran 💳</Text>
+              <Text style={[styles.formLabel, { marginTop: 14 }]}>Metode Pembayaran</Text>
               {[
                 { name: 'SmartPay (Saldo Kartu)', desc: `Saldo Anda: Rp ${balance.toLocaleString('id-ID')}` },
                 { name: 'QRIS Sekolah Digital', desc: 'Scan QRIS saat ambil di stan' },
@@ -739,12 +697,12 @@ export default function HomeScreen() {
                   style={[
                     styles.optionPill,
                     paymentMethod === m.name && {
-                      backgroundColor: activeTheme.primarySoft,
-                      borderColor: activeTheme.primary,
+                      backgroundColor: primarySoftColor,
+                      borderColor: primaryColor,
                     },
                   ]}>
                   <View style={{ flex: 1 }}>
-                    <Text style={paymentMethod === m.name ? [styles.optionTextActive, { color: activeTheme.primaryDark }] : styles.optionText}>
+                    <Text style={paymentMethod === m.name ? [styles.optionTextActive, { color: primaryDarkColor }] : styles.optionText}>
                       {paymentMethod === m.name ? '🔘 ' : '⚪ '} {m.name}
                     </Text>
                     <Text style={styles.optionSubtext}>{m.desc}</Text>
@@ -752,94 +710,71 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               ))}
 
-              {isBalanceInsufficient && (
-                <View style={styles.insufficientBox}>
-                  <Text style={styles.insufficientTitle}>⚠️ Saldo SmartPay Tidak Mencukupi</Text>
-                  <Text style={styles.insufficientDesc}>
-                    Saldo Anda: Rp {balance.toLocaleString('id-ID')}, sedangkan total pesanan Rp{' '}
-                    {cartTotalPrice.toLocaleString('id-ID')}.
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => setIsTopUpModalOpen(true)}
-                    style={styles.insufficientTopUpBtn}>
-                    <Text style={styles.insufficientTopUpBtnText}>⚡ Isi Saldo Sekarang</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-
-              {/* Order Summary Breakdown */}
-              <View style={styles.summaryBox}>
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Subtotal Pesanan</Text>
-                  <Text style={styles.summaryValue}>Rp {rawCartTotalPrice.toLocaleString('id-ID')}</Text>
+              <View style={styles.totalCalcCard}>
+                <View style={styles.calcRow}>
+                  <Text style={styles.calcLabel}>Total Harga ({cartTotalCount} item)</Text>
+                  <Text style={styles.calcValue}>Rp {rawCartTotalPrice.toLocaleString('id-ID')}</Text>
                 </View>
                 {appliedVoucher && (
-                  <View style={styles.summaryRow}>
-                    <Text style={[styles.summaryLabel, { color: '#059669', fontWeight: 'bold' }]}>Diskon Voucher Promo</Text>
-                    <Text style={[styles.summaryValue, { color: '#059669' }]}>- Rp {discountAmount.toLocaleString('id-ID')}</Text>
+                  <View style={styles.calcRow}>
+                    <Text style={[styles.calcLabel, { color: '#059669' }]}>Diskon Voucher</Text>
+                    <Text style={[styles.calcValue, { color: '#059669' }]}>
+                      -Rp {appliedVoucher.discount.toLocaleString('id-ID')}
+                    </Text>
                   </View>
                 )}
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Biaya Layanan Antrean</Text>
-                  <Text style={[styles.summaryValue, { color: '#059669' }]}>Gratis (Rp 0)</Text>
-                </View>
-                <View style={[styles.summaryRow, { borderTopWidth: 1, borderTopColor: '#e2e8f0', paddingTop: 8, marginTop: 4 }]}>
-                  <Text style={[styles.summaryLabel, { fontWeight: 'bold', color: '#0f172a' }]}>
-                    Total Pembayaran
-                  </Text>
-                  <Text style={[styles.summaryValue, { color: activeTheme.primary, fontSize: 18, fontWeight: '900' }]}>
+                <View style={[styles.calcRow, styles.calcTotalRow]}>
+                  <Text style={styles.calcTotalLabel}>Total Tagihan</Text>
+                  <Text style={[styles.calcTotalVal, { color: primaryColor }]}>
                     Rp {cartTotalPrice.toLocaleString('id-ID')}
                   </Text>
                 </View>
               </View>
 
-              <View style={{ height: 20 }} />
-            </ScrollView>
-
-            <View style={styles.modalFooter}>
               <TouchableOpacity
                 disabled={isBalanceInsufficient}
                 onPress={handleCheckout}
                 style={[
-                  styles.confirmBtn,
-                  { backgroundColor: activeTheme.primary },
-                  isBalanceInsufficient && styles.confirmBtnDisabled,
+                  styles.confirmOrderBtn,
+                  { backgroundColor: primaryColor },
+                  isBalanceInsufficient && styles.confirmOrderBtnDisabled,
                 ]}>
-                <Text style={styles.confirmBtnText}>
-                  {isBalanceInsufficient ? 'Saldo Tidak Cukup' : 'Konfirmasi & Pesan Sekarang 🔥'}
+                <Text style={styles.confirmOrderBtnText}>
+                  {isBalanceInsufficient ? 'Saldo Tidak Cukup' : 'Konfirmasi Pesanan Sekarang ➔'}
                 </Text>
               </TouchableOpacity>
-            </View>
+              <View style={{ height: 30 }} />
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* Item Quick View Modal */}
+      {/* Modal Item Detail */}
       <MenuItemDetailModal
         item={detailModalItem}
-        visible={!!detailModalItem}
+        visible={detailModalItem !== null}
         onClose={() => setDetailModalItem(null)}
       />
 
-      {/* Theme Picker Modal */}
-      <ThemeModal
-        visible={isThemeModalOpen}
-        onClose={() => setIsThemeModalOpen(false)}
-      />
-
-      {/* Login Modal */}
-      <LoginModal
-        visible={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
-      />
-
-      {/* Top Up Modal */}
+      {/* Modal Top Up */}
       <TopUpModal
         visible={isTopUpModalOpen}
         onClose={() => setIsTopUpModalOpen(false)}
       />
 
-      {/* JWT Token Inspector Modal */}
+      {/* Modal Switch Theme */}
+      <ThemeModal
+        visible={isThemeModalOpen}
+        onClose={() => setIsThemeModalOpen(false)}
+      />
+
+      {/* Modal Login */}
+      <LoginModal
+        visible={isLoginModalOpen}
+        onClose={() => setIsLoginModalOpen(false)}
+      />
+
+      {/* Modal JWT Token Inspector */}
       <JwtTokenInspectorModal
         visible={isJwtModalOpen}
         onClose={() => setIsJwtModalOpen(false)}
@@ -852,581 +787,667 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#f8fafc',
-    paddingTop: Platform.OS === 'web' ? 60 : 0,
+    paddingTop: Platform.OS === 'web' ? 56 : 0,
   },
   scrollContent: {
-    padding: 16,
+    width: '100%',
+    maxWidth: 1040,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 24,
   },
-  topHeader: {
+  listHeaderStack: {
+    gap: 12,
+    marginBottom: 10,
+  },
+  menuSectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginTop: 2,
   },
-  greetingGroup: {
+  cartBadgeInline: {
+    minWidth: 28,
+    height: 28,
+    borderRadius: 14,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cartBadgeInlineText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  menuGridColumnWrapper: {
+    gap: 12,
+    marginBottom: 12,
+  },
+  mainWrapper: {
+    width: '100%',
+    maxWidth: 1040,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    gap: 16,
+  },
+
+  // 1. Header Minimalis
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  greetingBox: {
     flex: 1,
   },
-  greetingText: {
+  greetingSubtext: {
     fontSize: 12,
     color: '#64748b',
     fontWeight: '600',
   },
   greetingName: {
-    fontSize: 20,
-    fontWeight: '900',
-    color: '#0f172a',
-    marginTop: 1,
-  },
-  roleTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 3,
-  },
-  roleDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  roleTagText: {
-    fontSize: 11,
-    color: '#475569',
-    fontWeight: '600',
-  },
-  topHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  themeSwitcherBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 12,
-    borderWidth: 1.5,
-  },
-  themeSwitcherText: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  profileAvatarBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#ffffff',
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  profileAvatarIcon: {
-    fontSize: 22,
-  },
-  virtualCard: {
-    backgroundColor: '#0f172a',
-    borderRadius: 22,
-    padding: 18,
-    marginBottom: 16,
-    borderWidth: 1.5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.2,
-    shadowRadius: 10,
-    elevation: 5,
-    gap: 12,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  cardChipBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cardChipIcon: {
-    fontSize: 16,
-  },
-  cardChipText: {
-    color: '#f8fafc',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  nfcIcon: {
-    fontSize: 14,
-  },
-  jwtMiniBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    gap: 5,
-  },
-  jwtMiniDot: {
-    color: '#34d399',
-    fontSize: 8,
-  },
-  jwtMiniText: {
-    color: '#94a3b8',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  balanceRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-  },
-  balanceLabel: {
-    fontSize: 10,
-    color: '#94a3b8',
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  balanceValue: {
-    fontSize: 24,
-    fontWeight: '900',
-    color: '#ffffff',
-    marginTop: 2,
-  },
-  eyeBtn: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-  },
-  eyeBtnText: {
-    color: '#cbd5e1',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  cardFooterRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  cardHolderLabel: {
-    fontSize: 9,
-    color: '#64748b',
-    fontWeight: '700',
-  },
-  cardHolderName: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#f8fafc',
-    marginTop: 1,
-  },
-  cardActionGroup: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  tapNfcBtn: {
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  tapNfcBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  topUpBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  topUpBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  promoBannerCard: {
-    borderRadius: 20,
-    padding: 16,
-    marginBottom: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  promoContent: {
-    gap: 6,
-  },
-  promoTagRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  promoTagPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  promoTagText: {
-    color: '#0f172a',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  promoTapHint: {
-    color: '#94a3b8',
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  promoTitle: {
-    color: '#ffffff',
-    fontSize: 17,
-    fontWeight: '900',
-    marginTop: 2,
-  },
-  promoDesc: {
-    color: '#cbd5e1',
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  promoDotsRow: {
-    flexDirection: 'row',
-    gap: 5,
-    marginTop: 6,
-  },
-  promoDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: 'rgba(255, 255, 255, 0.25)',
-  },
-  promoDotActive: {
-    width: 18,
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-  },
-  searchIcon: {
-    fontSize: 16,
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: '#0f172a',
-  },
-  searchClearBtn: {
-    padding: 4,
-  },
-  quickFiltersRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 12,
-  },
-  quickFilterChip: {
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-  },
-  quickFilterChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  categoryScroll: {
-    marginBottom: 16,
-  },
-  categoryContainer: {
-    gap: 8,
-  },
-  categoryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 18,
-    borderWidth: 1.5,
-    gap: 6,
-  },
-  categoryIcon: {
-    fontSize: 14,
-  },
-  categoryText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  categoryTextActive: {
-    fontWeight: '900',
-  },
-  sectionHeader: {
-    marginBottom: 14,
-  },
-  sectionTitle: {
     fontSize: 18,
     fontWeight: '900',
     color: '#0f172a',
+    letterSpacing: -0.3,
   },
-  sectionSubtitle: {
-    fontSize: 12,
-    color: '#64748b',
+  roleBadgeCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     marginTop: 2,
   },
-  menuGrid: {
-    gap: 16,
+  roleDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
-  card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 22,
-    overflow: 'hidden',
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  cardImageContainer: {
-    position: 'relative',
-    width: '100%',
-    height: 180,
-  },
-  cardImage: {
-    width: '100%',
-    height: '100%',
-  },
-  ribbonBadge: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  ribbonBadgeText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '900',
-    letterSpacing: 0.5,
-  },
-  stockBadge: {
-    position: 'absolute',
-    bottom: 10,
-    right: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  stockBadgeOk: { backgroundColor: 'rgba(5, 150, 105, 0.92)' },
-  stockBadgeLow: { backgroundColor: 'rgba(217, 119, 6, 0.92)' },
-  stockBadgeOut: { backgroundColor: 'rgba(220, 38, 38, 0.92)' },
-  stockBadgeText: { color: '#ffffff', fontSize: 10, fontWeight: '800' },
-  ratingBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-  },
-  ratingText: { color: '#facc15', fontSize: 11, fontWeight: '900' },
-  cardContent: {
-    padding: 16,
-    gap: 6,
-  },
-  stanRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  cardStan: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  prepTimeBadge: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  prepTimeText: {
-    fontSize: 10,
-    color: '#475569',
+  roleTextCompact: {
+    fontSize: 11,
+    color: '#64748b',
     fontWeight: '700',
   },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: '900',
-    color: '#0f172a',
-  },
-  cardDesc: {
-    fontSize: 12,
-    color: '#64748b',
-    lineHeight: 17,
-  },
-  tagsRow: {
+  headerRightActions: {
     flexDirection: 'row',
-    gap: 6,
-    flexWrap: 'wrap',
-    marginTop: 2,
+    alignItems: 'center',
+    gap: 8,
   },
-  tagChip: {
-    backgroundColor: '#f8fafc',
+  headerCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  tagChipText: {
-    fontSize: 10,
-    color: '#475569',
-    fontWeight: '700',
-  },
-  cardFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 8,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    position: 'relative',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 3,
   },
-  cardPriceLabel: {
-    fontSize: 10,
-    color: '#94a3b8',
-    fontWeight: '600',
+  cartBadgeDot: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
   },
-  cardPrice: {
-    fontSize: 17,
+  cartBadgeDotText: {
+    color: '#ffffff',
+    fontSize: 9,
     fontWeight: '900',
   },
-  cardActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  testApiBtn: {
-    backgroundColor: '#f1f5f9',
-    borderWidth: 1.5,
-    borderColor: '#cbd5e1',
-    paddingHorizontal: 8,
-    paddingVertical: 7,
-    borderRadius: 10,
-  },
-  testApiBtnText: {
-    color: '#334155',
-    fontWeight: '800',
-    fontSize: 11,
-  },
-  addBtn: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  addBtnDisabled: {
-    backgroundColor: '#cbd5e1',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  addBtnText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13,
-  },
-  stepperInCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  avatarCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: '#ffffff',
     borderWidth: 1.5,
-    borderRadius: 10,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-    gap: 8,
-  },
-  stepperBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    backgroundColor: '#f8fafc',
+    borderColor: '#e2e8f0',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  stepperBtnText: {
-    fontSize: 15,
-    fontWeight: '900',
+
+  // 2. Redesign SmartPay: Digital Wallet Compact
+  smartPayCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  stepperQtyText: {
+  smartPayLeft: {
+    flex: 1,
+    gap: 2,
+  },
+  smartPayHeaderLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  smartPayBrandIcon: {
     fontSize: 13,
+  },
+  smartPayBrandTitle: {
+    fontSize: 12,
     fontWeight: '900',
     color: '#0f172a',
+    letterSpacing: -0.2,
   },
-  floatingCartBar: {
+  rfidTag: {
+    backgroundColor: '#ecfdf5',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  rfidTagText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#059669',
+  },
+  jwtMiniLink: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+    backgroundColor: '#f1f5f9',
+  },
+  jwtMiniLinkText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#64748b',
+  },
+  smartPayBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginVertical: 1,
+  },
+  smartPayBalanceValue: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: '#0f172a',
+    letterSpacing: -0.4,
+  },
+  eyeToggleBtn: {
+    padding: 2,
+  },
+  eyeToggleText: {
+    fontSize: 13,
+  },
+  smartPayHolderText: {
+    fontSize: 10,
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  smartPayRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 10,
+  },
+  topUpPillBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 12,
+  },
+  topUpPillText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  tapRfidBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#f1f5f9',
+  },
+  tapRfidText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  smartPaySubActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  riwayatBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  riwayatBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+
+  // 3. Redesign Promo Banner Card
+  promoCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  promoLeftContent: {
+    flex: 1,
+    gap: 4,
+  },
+  promoTagBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  promoTagText: {
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+  },
+  promoHeading: {
+    fontSize: 14,
+    fontWeight: '900',
+    color: '#0f172a',
+    letterSpacing: -0.2,
+  },
+  promoSubhead: {
+    fontSize: 11,
+    color: '#64748b',
+    lineHeight: 15,
+  },
+  promoCtaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 4,
+  },
+  promoCtaBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  promoCtaBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  promoDotsContainer: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  promoMiniDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#cbd5e1',
+  },
+  promoMiniDotActive: {
+    width: 14,
+  },
+  promoRightVisual: {
+    marginLeft: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  promoIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  // 4. Search Bar
+  searchBarWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    height: 44,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    gap: 8,
+  },
+  searchBarIcon: {
+    fontSize: 14,
+  },
+  searchBarInput: {
+    flex: 1,
+    fontSize: 13,
+    color: '#0f172a',
+    height: '100%',
+  },
+  clearSearchBtn: {
+    padding: 4,
+  },
+
+  // Categories Horizontal Scroll
+  categoriesScroll: {
+    marginHorizontal: -4,
+  },
+  categoriesScrollContent: {
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  categoryChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 5,
+  },
+  categoryChipActive: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  categoryChipInactive: {
+    backgroundColor: '#ffffff',
+    borderColor: '#e2e8f0',
+  },
+  categoryChipIcon: {
+    fontSize: 13,
+  },
+  categoryChipText: {
+    fontSize: 12,
+  },
+  categoryChipTextActive: {
+    color: '#ffffff',
+    fontWeight: '800',
+  },
+  categoryChipTextInactive: {
+    color: '#475569',
+    fontWeight: '700',
+  },
+
+  // Quick Filters
+  quickFiltersScroll: {
+    marginHorizontal: -4,
+  },
+  quickFiltersContent: {
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+  quickFilterPill: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+  },
+  quickFilterPillActive: {
+    borderWidth: 1.2,
+  },
+  quickFilterText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748b',
+  },
+
+  // Section Header
+  menuSectionHeader: {
+    marginTop: 4,
+  },
+  menuSectionTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0f172a',
+    letterSpacing: -0.2,
+  },
+  menuSectionSubtitle: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 1,
+  },
+
+  // 5. Menu Items Grid (Responsive & Compact)
+  menuGridContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    justifyContent: 'space-between',
+  },
+  foodCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+    marginBottom: 4,
+  },
+  foodImageContainer: {
+    position: 'relative',
+    width: '100%',
+    height: 120,
+    backgroundColor: '#f1f5f9',
+  },
+  foodImage: {
+    width: '100%',
+    height: '100%',
+  },
+  foodRibbonBadge: {
     position: 'absolute',
-    bottom: 20,
-    left: 16,
-    right: 16,
-    borderRadius: 20,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+    top: 6,
+    left: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  foodRibbonText: {
+    color: '#ffffff',
+    fontSize: 8,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  foodRatingBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  foodRatingText: {
+    color: '#fde047',
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  foodDetails: {
+    padding: 10,
+    gap: 4,
+  },
+  foodStanLine: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 12,
-    elevation: 8,
   },
-  cartBarCount: {
-    color: '#94a3b8',
-    fontSize: 12,
-    fontWeight: '500',
+  foodStanText: {
+    fontSize: 10,
+    color: '#64748b',
+    fontWeight: '700',
+    flex: 1,
   },
-  cartBarPrice: {
-    color: '#ffffff',
-    fontSize: 17,
+  foodPrepText: {
+    fontSize: 9,
+    color: '#64748b',
+    fontWeight: '600',
+  },
+  foodTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
+    lineHeight: 17,
+    height: 34,
+  },
+  foodFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  foodPrice: {
+    fontSize: 13,
     fontWeight: '900',
   },
-  checkoutBarBtn: {
-    paddingHorizontal: 16,
+  foodStockMini: {
+    fontSize: 9,
+    color: '#059669',
+    fontWeight: '700',
+  },
+  miniAddBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  miniAddBtnDisabled: {
+    backgroundColor: '#cbd5e1',
+  },
+  miniAddBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  miniStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    gap: 4,
+  },
+  miniStepperBtn: {
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  miniStepperBtnText: {
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  miniStepperQty: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+
+  // Floating Cart Bar (docked tab bar di bawah TabSlot sehingga bottom: 12 aman)
+  floatingCartContainer: {
+    position: 'absolute',
+    bottom: 12,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  floatingCartInner: {
+    width: '100%',
+    maxWidth: 560,
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
     paddingVertical: 10,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  floatingCartLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  cartIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    position: 'relative',
+  },
+  cartCountPill: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+  },
+  cartCountPillText: {
+    color: '#ffffff',
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  cartTotalText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  cartItemsCountText: {
+    color: '#94a3b8',
+    fontSize: 10,
+  },
+  checkoutMainBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 12,
   },
-  checkoutBarBtnText: {
+  checkoutMainBtnText: {
     color: '#ffffff',
+    fontSize: 12,
     fontWeight: '800',
-    fontSize: 13,
   },
+
+  // Modal Styles
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
@@ -1434,41 +1455,36 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     backgroundColor: '#ffffff',
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    maxHeight: '90%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '85%',
     padding: 20,
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#f1f5f9',
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: '900',
     color: '#0f172a',
   },
   modalSubtitle: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#64748b',
-    marginTop: 2,
+    marginTop: 1,
   },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#f1f5f9',
-    justifyContent: 'center',
-    alignItems: 'center',
+    padding: 6,
   },
   modalCloseText: {
     fontSize: 16,
-    color: '#64748b',
     fontWeight: 'bold',
+    color: '#64748b',
   },
   modalBody: {
     marginVertical: 12,
@@ -1480,6 +1496,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: '#e2e8f0',
+    gap: 6,
   },
   cartRowTop: {
     flexDirection: 'row',
@@ -1487,66 +1504,59 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   cartItemTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
-    color: '#1e293b',
+    color: '#0f172a',
   },
   cartItemPrice: {
     fontSize: 12,
-    fontWeight: '700',
-    marginTop: 2,
+    fontWeight: '800',
+    marginTop: 1,
   },
   qtyControl: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#ffffff',
-    borderRadius: 10,
     borderWidth: 1,
     borderColor: '#cbd5e1',
-    padding: 2,
-    gap: 8,
+    borderRadius: 8,
   },
   qtyBtn: {
-    width: 28,
-    height: 28,
-    backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   qtyBtnText: {
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 12,
+    fontWeight: '900',
     color: '#0f172a',
   },
   qtyText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#0f172a',
     paddingHorizontal: 4,
   },
   itemSubtotalRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 8,
-    paddingTop: 8,
     borderTopWidth: 1,
     borderTopColor: '#e2e8f0',
+    paddingTop: 6,
+    marginTop: 2,
   },
   itemSubtotalLabel: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#64748b',
   },
   itemSubtotalVal: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
     color: '#0f172a',
   },
   notesSection: {
-    marginTop: 8,
+    marginTop: 4,
     backgroundColor: '#ffffff',
-    borderRadius: 10,
-    padding: 10,
+    borderRadius: 8,
+    padding: 8,
     borderWidth: 1,
     borderColor: '#e2e8f0',
   },
@@ -1556,16 +1566,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   notesLabel: {
-    fontSize: 11,
+    fontSize: 10,
+    color: '#64748b',
     fontWeight: '700',
-    color: '#475569',
   },
   editNoteBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
   },
   noteInputBox: {
-    marginTop: 8,
+    marginTop: 6,
     gap: 6,
   },
   noteInput: {
@@ -1581,74 +1591,81 @@ const styles = StyleSheet.create({
   quickChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: 4,
   },
   chipBtn: {
     backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     paddingVertical: 3,
     borderRadius: 6,
   },
   chipText: {
-    fontSize: 10,
-    color: '#334155',
-    fontWeight: '600',
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#475569',
   },
   saveNoteBtn: {
-    alignSelf: 'flex-end',
+    alignSelf: 'flex-start',
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 6,
+    marginTop: 2,
   },
   saveNoteBtnText: {
     color: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 10,
+    fontWeight: '800',
   },
   noteSavedText: {
-    fontSize: 12,
+    fontSize: 11,
     fontStyle: 'italic',
-    color: '#0f172a',
-    marginTop: 4,
+    color: '#334155',
+    marginTop: 2,
   },
   noNotePlaceholder: {
-    fontSize: 11,
+    fontSize: 10,
     color: '#94a3b8',
     marginTop: 2,
   },
   divider: {
     height: 1,
     backgroundColor: '#e2e8f0',
-    marginVertical: 14,
+    marginVertical: 12,
   },
   voucherBox: {
-    marginBottom: 14,
+    marginBottom: 12,
+    gap: 6,
+  },
+  formLabel: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginBottom: 6,
   },
   voucherInputRow: {
     flexDirection: 'row',
     gap: 8,
-    marginTop: 4,
   },
   voucherInput: {
     flex: 1,
     backgroundColor: '#f8fafc',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#cbd5e1',
-    borderRadius: 12,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 12,
-    fontWeight: '700',
     color: '#0f172a',
   },
   voucherApplyBtn: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
+    borderRadius: 10,
     justifyContent: 'center',
-    borderRadius: 12,
+    alignItems: 'center',
   },
   voucherApplyBtnText: {
     color: '#ffffff',
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '800',
   },
   appliedVoucherBadge: {
@@ -1658,125 +1675,97 @@ const styles = StyleSheet.create({
     backgroundColor: '#ecfdf5',
     borderWidth: 1,
     borderColor: '#a7f3d0',
-    borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginTop: 8,
-  },
-  appliedVoucherText: {
-    color: '#047857',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  removeVoucherText: {
-    color: '#ef4444',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  formLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#1e293b',
-    marginBottom: 8,
-  },
-  optionPill: {
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: '#e2e8f0',
-    backgroundColor: '#ffffff',
-    marginBottom: 8,
-  },
-  optionText: {
-    color: '#334155',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  optionTextActive: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  optionSubtext: {
-    fontSize: 11,
-    color: '#64748b',
-    marginTop: 2,
-    marginLeft: 22,
-  },
-  insufficientBox: {
-    backgroundColor: '#fef2f2',
-    borderWidth: 1.5,
-    borderColor: '#fca5a5',
-    borderRadius: 12,
-    padding: 12,
-    marginVertical: 10,
-    gap: 6,
-  },
-  insufficientTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#b91c1c',
-  },
-  insufficientDesc: {
-    fontSize: 12,
-    color: '#7f1d1d',
-  },
-  insufficientTopUpBtn: {
-    backgroundColor: '#dc2626',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 5,
     borderRadius: 8,
     marginTop: 4,
   },
-  insufficientTopUpBtnText: {
-    color: '#ffffff',
+  appliedVoucherText: {
+    fontSize: 10,
+    color: '#065f46',
+    fontWeight: '800',
+  },
+  removeVoucherText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#dc2626',
+  },
+  optionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 6,
+  },
+  optionText: {
+    fontSize: 12,
+    color: '#334155',
+    fontWeight: '600',
+  },
+  optionTextActive: {
     fontSize: 12,
     fontWeight: '800',
   },
-  summaryBox: {
+  optionSubtext: {
+    fontSize: 10,
+    color: '#64748b',
+    marginTop: 1,
+  },
+  totalCalcCard: {
     backgroundColor: '#f8fafc',
-    padding: 14,
-    borderRadius: 14,
+    borderRadius: 12,
+    padding: 12,
     marginVertical: 12,
-    gap: 6,
     borderWidth: 1,
     borderColor: '#e2e8f0',
+    gap: 6,
   },
-  summaryRow: {
+  calcRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  summaryLabel: {
+  calcLabel: {
+    fontSize: 11,
     color: '#64748b',
-    fontSize: 12,
   },
-  summaryValue: {
-    color: '#0f172a',
-    fontSize: 14,
+  calcValue: {
+    fontSize: 11,
     fontWeight: '700',
+    color: '#0f172a',
   },
-  modalFooter: {
-    paddingTop: 10,
+  calcTotalRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    paddingTop: 8,
+    marginTop: 4,
   },
-  confirmBtn: {
-    paddingVertical: 14,
-    borderRadius: 14,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
+  calcTotalLabel: {
+    fontSize: 13,
+    fontWeight: '900',
+    color: '#0f172a',
   },
-  confirmBtnDisabled: {
-    backgroundColor: '#94a3b8',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  confirmBtnText: {
-    color: '#ffffff',
+  calcTotalVal: {
     fontSize: 15,
+    fontWeight: '900',
+  },
+  confirmOrderBtn: {
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  confirmOrderBtnDisabled: {
+    backgroundColor: '#cbd5e1',
+  },
+  confirmOrderBtnText: {
+    color: '#ffffff',
+    fontSize: 13,
     fontWeight: '800',
   },
 });

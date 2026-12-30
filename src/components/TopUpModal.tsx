@@ -1,5 +1,5 @@
 import { useCanteen } from '@/context/CanteenContext';
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -37,6 +37,32 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
   const [selectedMethod, setSelectedMethod] = useState<string>('qris');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [isSuccess, setIsSuccess] = useState<boolean>(false);
+  const processTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (processTimerRef.current) {
+      clearTimeout(processTimerRef.current);
+      processTimerRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearTimers();
+    };
+  }, [clearTimers]);
+
+  const handleCloseModal = useCallback(() => {
+    clearTimers();
+    setIsProcessing(false);
+    setIsSuccess(false);
+    onClose();
+  }, [clearTimers, onClose]);
 
   const finalAmount = customAmount ? parseInt(customAmount.replace(/\D/g, ''), 10) || 0 : selectedAmount;
 
@@ -61,9 +87,10 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
       return;
     }
 
+    clearTimers();
     setIsProcessing(true);
 
-    setTimeout(() => {
+    processTimerRef.current = setTimeout(() => {
       const success = topUpBalance(
         finalAmount,
         PAYMENT_METHODS.find((m) => m.id === selectedMethod)?.name || 'QRIS Sekolah'
@@ -73,7 +100,7 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
 
       if (success) {
         setIsSuccess(true);
-        setTimeout(() => {
+        closeTimerRef.current = setTimeout(() => {
           setIsSuccess(false);
           onClose();
         }, 1600);
@@ -82,7 +109,7 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={handleCloseModal}>
       <View style={styles.overlay}>
         <View style={styles.modalCard}>
           {/* Header */}
@@ -93,7 +120,7 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
                 Kartu Digital {user?.name || 'Siswa'}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity onPress={handleCloseModal} style={styles.closeBtn}>
               <Text style={styles.closeBtnText}>✕</Text>
             </TouchableOpacity>
           </View>

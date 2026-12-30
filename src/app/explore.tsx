@@ -3,25 +3,22 @@ import { ThemedView } from '@/components/themed-view';
 import { Collapsible } from '@/components/ui/collapsible';
 import { MaxContentWidth } from '@/constants/theme';
 import { useCanteen } from '@/context/CanteenContext';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function HelpScreen() {
-  const { activeTheme } = useCanteen();
+  const { activeTheme, resetOnboarding } = useCanteen();
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.container}>
           
           {/* Header */}
           <View style={styles.header}>
-            <View style={[styles.badgeRow, { backgroundColor: activeTheme.primarySoft }]}>
-              <Text style={[styles.badgeText, { color: activeTheme.primaryDark }]}>PUSAT BANTUAN & INFORMASI</Text>
-            </View>
-            <Text style={styles.title}>Panduan SmartCanteen ℹ️</Text>
+            <Text style={styles.title}>Bantuan</Text>
             <Text style={styles.subtitle}>
-              Informasi lengkap seputar pemesanan pre-order, pengambilan di stan, dan pengisian saldo kartu siswa.
+              Info cepat pemesanan & SmartPay.
             </Text>
           </View>
 
@@ -100,6 +97,23 @@ export default function HelpScreen() {
             </Collapsible>
           </View>
 
+          {/* Tombol Lihat Ulang Onboarding */}
+          <TouchableOpacity
+            onPress={resetOnboarding}
+            style={[styles.replayOnboardingBtn, { borderColor: activeTheme.primary }]}
+            activeOpacity={0.8}>
+            <Text style={styles.replayOnboardingIcon}>🚀</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.replayOnboardingTitle, { color: activeTheme.primaryDark }]}>
+                Lihat Ulang Tutorial Onboarding SmartKantin
+              </Text>
+              <Text style={styles.replayOnboardingDesc}>
+                Pelajari kembali 3 fitur utama: Pre-Order Tanpa Antre, Live Kitchen Status, dan SmartPay.
+              </Text>
+            </View>
+            <Text style={[styles.replayOnboardingArrow, { color: activeTheme.primary }]}>➔</Text>
+          </TouchableOpacity>
+
           {/* Contact Box */}
           <View style={[styles.contactCard, { backgroundColor: activeTheme.primarySoft, borderColor: activeTheme.primary }]}>
             <Text style={styles.contactIcon}>💬</Text>
@@ -111,7 +125,7 @@ export default function HelpScreen() {
             </View>
           </View>
 
-          <View style={{ height: 110 }} />
+          <View style={{ height: 28 }} />
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -228,5 +242,36 @@ const styles = StyleSheet.create({
     color: '#047857',
     marginTop: 2,
     lineHeight: 16,
+  },
+  replayOnboardingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    gap: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  replayOnboardingIcon: {
+    fontSize: 26,
+  },
+  replayOnboardingTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  replayOnboardingDesc: {
+    fontSize: 11,
+    color: '#64748b',
+    marginTop: 2,
+    lineHeight: 15,
+  },
+  replayOnboardingArrow: {
+    fontSize: 16,
+    fontWeight: '900',
   },
 });

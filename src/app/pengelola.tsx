@@ -2,7 +2,7 @@ import { LiveCameraModal } from '@/components/LiveCameraModal';
 import { LoginModal } from '@/components/LoginModal';
 import { useCanteen } from '@/context/CanteenContext';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
@@ -68,20 +68,44 @@ export default function PengelolaScreen() {
   // Live Camera Viewfinder State
   const [isLiveCameraOpen, setIsLiveCameraOpen] = useState(false);
   const [liveCameraTarget, setLiveCameraTarget] = useState<'add' | 'edit'>('edit');
+  const cameraTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cameraTimerRef.current) {
+        clearTimeout(cameraTimerRef.current);
+        cameraTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const isPengelola = user && user.role === 'pengelola';
 
-  const totalOmset = orders
-    .filter((o) => o.status === 'selesai' || o.status === 'siap' || o.status === 'diproses')
-    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const totalOmset = useMemo(
+    () =>
+      orders
+        .filter((o) => o.status === 'selesai' || o.status === 'siap' || o.status === 'diproses')
+        .reduce((sum, o) => sum + o.totalAmount, 0),
+    [orders]
+  );
 
-  const activeOrdersCount = orders.filter((o) => o.status === 'menunggu' || o.status === 'diproses').length;
-  const readyOrdersCount = orders.filter((o) => o.status === 'siap').length;
+  const activeOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'menunggu' || o.status === 'diproses').length,
+    [orders]
+  );
+  const readyOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'siap').length,
+    [orders]
+  );
 
-  const filteredOrders = orders.filter((order) => {
-    if (selectedStatusFilter === 'semua') return true;
-    return order.status === selectedStatusFilter;
-  });
+  const filteredOrders = useMemo(
+    () =>
+      orders.filter((order) => {
+        if (selectedStatusFilter === 'semua') return true;
+        return order.status === selectedStatusFilter;
+      }),
+    [orders, selectedStatusFilter]
+  );
 
   // Handler: Buka Kamera Ponsel / Sistem
   const handleLaunchSystemCamera = async (target: 'add' | 'edit') => {
@@ -276,7 +300,7 @@ export default function PengelolaScreen() {
 
   if (!isPengelola) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['top']}>
         <View style={styles.restrictedBox}>
           <Text style={styles.restrictedIcon}>🔒</Text>
           <Text style={styles.restrictedTitle}>Akses Khusus Pengelola Kantin</Text>
@@ -301,7 +325,7 @@ export default function PengelolaScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
         {/* Header Dashboard */}
@@ -550,7 +574,11 @@ export default function PengelolaScreen() {
                     <TouchableOpacity
                       onPress={() => {
                         openEditMenuModal(item);
-                        setTimeout(() => handleOpenLiveCamera('edit'), 250);
+                        if (cameraTimerRef.current) clearTimeout(cameraTimerRef.current);
+                        cameraTimerRef.current = setTimeout(() => {
+                          handleOpenLiveCamera('edit');
+                          cameraTimerRef.current = null;
+                        }, 250);
                       }}
                       style={styles.cameraMenuPillBtn}
                       accessibilityLabel="Update foto menu dengan kamera">
@@ -591,7 +619,7 @@ export default function PengelolaScreen() {
           })}
         </View>
 
-        <View style={{ height: 110 }} />
+        <View style={{ height: 28 }} />
       </ScrollView>
 
       {/* Modal Tambah Menu Baru */}
@@ -969,6 +997,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     gap: 14,
+    maxWidth: 1040,
+    width: '100%',
+    alignSelf: 'center',
   },
   header: {
     flexDirection: 'row',

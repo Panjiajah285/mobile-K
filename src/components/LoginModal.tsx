@@ -163,6 +163,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ visible, onClose }) => {
               <Text style={[styles.demoBtnText, { color: '#047857' }]}>
                 🎓 Demo Siswa
               </Text>
+          
             </TouchableOpacity>
 
             <TouchableOpacity

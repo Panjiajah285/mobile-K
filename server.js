@@ -6,14 +6,55 @@
  * 1. POST /api/auth/login    -> Menerbitkan JWT Token
  * 2. GET  /api/menu          -> Mengambil semua menu (Wajib Bearer Token)
  * 3. GET  /api/menu/:id      -> Mengambil 1 menu (Wajib Bearer Token)
- * 4. POST /api/auth/logout   -> Memvalidasi token lama & me-refresh token baru
- * 5. POST /api/auth/refresh  -> Refresh token baru
+ * 4. POST /api/auth/logout          -> Memvalidasi token lama & me-refresh token baru
+ * 5. POST /api/auth/refresh         -> Refresh token baru
+ * 6. POST /api/notifications/register -> Simpan Expo Push Token perangkat
+ * 7. GET  /api/notifications/tokens   -> Daftar token perangkat terdaftar
+ * 8. POST /api/notifications/send     -> Kirim push notification via Expo Push Service
  */
 
 const http = require('http');
+const https = require('https');
 
 const PORT = process.env.PORT || 3000;
 const SECRET_KEY = 'smartcanteen_secret_key_2026';
+
+// In-memory store untuk Expo Push Token (untuk demo/pengujian; produksi gunakan database)
+const registeredPushTokens = new Map();
+
+function sendViaExpoPushService(payload) {
+  return new Promise((resolve, reject) => {
+    const bodyStr = JSON.stringify(payload);
+    const req = https.request(
+      'https://exp.host/--/api/v2/push/send',
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Accept-Encoding': 'gzip, deflate',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(bodyStr),
+        },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode, data: JSON.parse(data) });
+          } catch {
+            resolve({ status: res.statusCode, data });
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(bodyStr);
+    req.end();
+  });
+}
 
 // Sample Menu Data
 const MENU_DATA = [
@@ -394,12 +435,108 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    // 7. ENDPOINT: POST /api/notifications/register (Simpan Expo Push Token)
+    if (req.method === 'POST' && pathname === '/api/notifications/register') {
+      const { expoPushToken, platform = 'unknown', deviceName = 'Unknown Device' } = parsedBody;
+      if (!expoPushToken || typeof expoPushToken !== 'string') {
+        sendJson(res, 400, {
+          status: 400,
+          success: false,
+          error: 'expoPushToken wajib diisi',
+        });
+        return;
+      }
+
+      const bearer = getBearerToken(req);
+      const auth = bearer ? verifyJwtToken(bearer) : { valid: false };
+      const record = {
+        expoPushToken,
+        platform,
+        deviceName,
+        user: auth.valid ? auth.payload.name : 'anonymous',
+        updatedAt: new Date().toISOString(),
+      };
+      registeredPushTokens.set(expoPushToken, record);
+
+      sendJson(res, 200, {
+        status: 200,
+        success: true,
+        message: 'Expo Push Token berhasil didaftarkan di server',
+        data: record,
+        totalDevices: registeredPushTokens.size,
+      });
+      return;
+    }
+
+    // 8. ENDPOINT: GET /api/notifications/tokens (Daftar token terdaftar)
+    if (req.method === 'GET' && pathname === '/api/notifications/tokens') {
+      sendJson(res, 200, {
+        status: 200,
+        success: true,
+        totalDevices: registeredPushTokens.size,
+        data: Array.from(registeredPushTokens.values()),
+      });
+      return;
+    }
+
+    // 9. ENDPOINT: POST /api/notifications/send (Kirim Push via Expo Push Service)
+    if (req.method === 'POST' && pathname === '/api/notifications/send') {
+      const { to, title = 'SmartCanteen', body: notifBody = 'Pesanan Anda diperbarui!', data = {} } = parsedBody;
+      const targets = to
+        ? (Array.isArray(to) ? to : [to])
+        : Array.from(registeredPushTokens.keys());
+
+      if (targets.length === 0) {
+        sendJson(res, 400, {
+          status: 400,
+          success: false,
+          error: 'Tidak ada Expo Push Token tujuan. Sertakan field "to" atau daftarkan perangkat terlebih dahulu.',
+        });
+        return;
+      }
+
+      const messages = targets.map((tokenStr) => ({
+        to: tokenStr,
+        sound: 'default',
+        title,
+        body: notifBody,
+        data,
+        channelId: 'orders',
+      }));
+
+      sendViaExpoPushService(messages)
+        .then((result) => {
+          sendJson(res, result.status || 200, {
+            status: result.status || 200,
+            success: result.status >= 200 && result.status < 300,
+            message: 'Permintaan push notification dikirim ke Expo Push Service',
+            expoResponse: result.data,
+          });
+        })
+        .catch((err) => {
+          sendJson(res, 502, {
+            status: 502,
+            success: false,
+            error: 'Gagal menghubungi Expo Push Service: ' + err.message,
+          });
+        });
+      return;
+    }
+
     // 404 Route Not Found
     sendJson(res, 404, {
       status: 404,
       error: "Endpoint tidak ditemukan",
       path: pathname,
-      availableEndpoints: ["/api/auth/login", "/api/menu", "/api/menu/:id", "/api/auth/logout"]
+      availableEndpoints: [
+        "/api/auth/login",
+        "/api/menu",
+        "/api/menu/:id",
+        "/api/auth/logout",
+        "/api/notifications/register",
+        "/api/notifications/tokens",
+        "/api/notifications/send"
+      ]
     });
   });
 });

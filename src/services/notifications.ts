@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 
 export const NOTIFICATION_STORAGE_KEYS = {
   PUSH_TOKEN: '@smartcanteen_expo_push_token_v1',
@@ -16,7 +16,7 @@ export type AppRoutePath = '/' | '/antrean' | '/pengelola' | '/pengaturan' | '/e
 export interface NotificationPayloadData {
   screen?: string;
   route?: string;
-  type?: 'order_created' | 'order_status' | 'promo' | 'test' | string;
+  type?: 'order_created' | 'order_status' | 'order_completed' | 'promo' | 'test' | string;
   orderId?: string;
   queueNumber?: string;
   [key: string]: unknown;
@@ -31,6 +31,50 @@ export interface PushRegistrationResult {
 
 const DEFAULT_CHANNEL_ID = 'default';
 const ORDERS_CHANNEL_ID = 'orders';
+const ORDERS_COMPLETED_CHANNEL_ID = 'orders-completed';
+
+export const VIBRATION_PATTERNS = {
+  tap: [0, 40],
+  ready: [0, 250, 140, 250],
+  completed: [0, 380, 150, 380, 150, 560],
+} as const;
+
+/**
+ * Memicu getaran perangkat lintas platform (Android, iOS, & Web)
+ * saat ada pembaruan / penyelesaian pesanan.
+ */
+export function triggerOrderVibration(type: 'tap' | 'ready' | 'completed' = 'completed'): void {
+  try {
+    const pattern = VIBRATION_PATTERNS[type];
+
+    if (Platform.OS === 'web') {
+      const nav = globalThis.navigator as { vibrate?: (p: number | number[]) => boolean } | undefined;
+      if (nav?.vibrate) {
+        // Web navigator.vibrate expects durations without leading 0 delay
+        const webPattern = type === 'tap' ? 40 : pattern.slice(1);
+        nav.vibrate(webPattern);
+      }
+      return;
+    }
+
+    if (Platform.OS === 'ios') {
+      // iOS mengabaikan durasi kustom pada array Vibration.vibrate, jadi rangkai pulse berulang
+      Vibration.vibrate();
+      if (type === 'ready') {
+        setTimeout(() => Vibration.vibrate(), 550);
+      } else if (type === 'completed') {
+        setTimeout(() => Vibration.vibrate(), 550);
+        setTimeout(() => Vibration.vibrate(), 1100);
+      }
+      return;
+    }
+
+    // Android mendukung pola getar penuh [delay, vibrate, pause, vibrate, ...]
+    Vibration.vibrate([...pattern]);
+  } catch (error) {
+    console.log('Vibration error:', error);
+  }
+}
 
 /**
  * Konfigurasi perilaku notifikasi saat aplikasi sedang berjalan di foreground.
@@ -66,11 +110,22 @@ export async function ensureAndroidNotificationChannels() {
 
   await Notifications.setNotificationChannelAsync(ORDERS_CHANNEL_ID, {
     name: 'Status Pesanan & Antrean',
-    description: 'Pemberitahuan pesanan masuk, sedang dimasak, dan siap diambil.',
+    description: 'Pemberitahuan pesanan masuk, sedang dimasak, dan siap diambil/diantar.',
     importance: AndroidImportance.MAX,
-    vibrationPattern: [0, 250, 250, 250],
+    vibrationPattern: [...VIBRATION_PATTERNS.ready],
     lightColor: '#FF5E1E',
     sound: 'default',
+    enableVibrate: true,
+  });
+
+  await Notifications.setNotificationChannelAsync(ORDERS_COMPLETED_CHANNEL_ID, {
+    name: 'Pesanan Selesai (Getar Kuat)',
+    description: 'Getaran dan notifikasi khusus ketika pesanan telah selesai.',
+    importance: AndroidImportance.MAX,
+    vibrationPattern: [...VIBRATION_PATTERNS.completed],
+    lightColor: '#10B981',
+    sound: 'default',
+    enableVibrate: true,
   });
 }
 
@@ -179,7 +234,8 @@ export async function scheduleLocalNotification(
   title: string,
   body: string,
   data: NotificationPayloadData = {},
-  delaySeconds: number = 0
+  delaySeconds: number = 0,
+  priorityChannel: 'orders' | 'completed' = 'orders'
 ): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
@@ -189,20 +245,31 @@ export async function scheduleLocalNotification(
 
     await ensureAndroidNotificationChannels();
 
+    const channelId =
+      priorityChannel === 'completed' ? ORDERS_COMPLETED_CHANNEL_ID : ORDERS_CHANNEL_ID;
+    const vibratePattern =
+      priorityChannel === 'completed'
+        ? [...VIBRATION_PATTERNS.completed]
+        : [...VIBRATION_PATTERNS.ready];
+
     const id = await Notifications.scheduleNotificationAsync({
       content: {
         title,
         body,
         data,
         sound: 'default',
+        vibrate: vibratePattern,
+        priority: Notifications.AndroidNotificationPriority.MAX,
       },
       trigger:
         delaySeconds > 0
           ? {
               type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
               seconds: delaySeconds,
-              channelId: ORDERS_CHANNEL_ID,
+              channelId,
             }
+          : Platform.OS === 'android'
+          ? { channelId }
           : null,
     });
     return id;
@@ -321,6 +388,7 @@ export function resolveNotificationRoute(data?: Record<string, unknown> | null):
   switch (data.type) {
     case 'order_created':
     case 'order_status':
+    case 'order_completed':
       return '/antrean';
     case 'merchant_order':
       return '/pengelola';

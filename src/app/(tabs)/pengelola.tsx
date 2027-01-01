@@ -414,13 +414,35 @@ export default function PengelolaScreen() {
             <View key={order.id} style={styles.orderCard}>
               <View style={styles.cardHeader}>
                 <View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <Text style={[styles.queueTag, { color: activeTheme.primary }]}>{order.queueNumber}</Text>
                     <Text style={styles.studentName}>{order.studentName}</Text>
+                    <View
+                      style={{
+                        backgroundColor: order.deliveryMethod === 'antar' ? '#ede9fe' : '#e0f2fe',
+                        paddingHorizontal: 7,
+                        paddingVertical: 2,
+                        borderRadius: 6,
+                      }}>
+                      <Text
+                        style={{
+                          fontSize: 9,
+                          fontWeight: '800',
+                          color: order.deliveryMethod === 'antar' ? '#6d28d9' : '#0369a1',
+                        }}>
+                        {order.deliveryMethod === 'antar' ? '🛵 DIANTAR' : '🏃 DIAMBIL'}
+                      </Text>
+                    </View>
                   </View>
                   <Text style={styles.orderMeta}>
                     {order.studentClass} • ⏱️ {order.pickupSlot}
                   </Text>
+                  {order.deliveryMethod === 'antar' && (
+                    <Text style={{ fontSize: 11, color: '#6d28d9', fontWeight: '700', marginTop: 2 }}>
+                      📍 Antar ke: {order.deliveryLocation || 'Lokasi belum diisi'}
+                      {order.deliveryNote ? ` (${order.deliveryNote})` : ''}
+                    </Text>
+                  )}
                   <Text style={styles.paymentMeta}>
                     💳 {order.paymentMethod} • Rp {order.totalAmount.toLocaleString('id-ID')}
                   </Text>
@@ -483,7 +505,11 @@ export default function PengelolaScreen() {
                   <TouchableOpacity
                     onPress={() => updateOrderStatus(order.id, 'siap')}
                     style={[styles.actionBtn, { backgroundColor: '#10b981' }]}>
-                    <Text style={styles.actionBtnText}>🔔 Panggil Siswa (Siap Diambil)</Text>
+                    <Text style={styles.actionBtnText}>
+                      {order.deliveryMethod === 'antar'
+                        ? '🛵 Kirim / Antar ke Lokasi'
+                        : '🔔 Panggil Siswa (Siap Diambil)'}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
@@ -491,13 +517,21 @@ export default function PengelolaScreen() {
                   <TouchableOpacity
                     onPress={() => updateOrderStatus(order.id, 'selesai')}
                     style={[styles.actionBtn, { backgroundColor: '#2563eb' }]}>
-                    <Text style={styles.actionBtnText}>✔️ Diserahkan ke Siswa (Selesai)</Text>
+                    <Text style={styles.actionBtnText}>
+                      {order.deliveryMethod === 'antar'
+                        ? '✔️ Sudah Diterima Siswa (Selesai)'
+                        : '✔️ Diserahkan ke Siswa (Selesai)'}
+                    </Text>
                   </TouchableOpacity>
                 )}
 
                 {order.status === 'selesai' && (
                   <View style={styles.completedBadge}>
-                    <Text style={styles.completedBadgeText}>✓ Pesanan Selesai Diambil</Text>
+                    <Text style={styles.completedBadgeText}>
+                      {order.deliveryMethod === 'antar'
+                        ? '✓ Pesanan Selesai Diantar'
+                        : '✓ Pesanan Selesai Diambil'}
+                    </Text>
                   </View>
                 )}
 

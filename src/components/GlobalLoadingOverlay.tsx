@@ -1,3 +1,4 @@
+import { useCanteen } from '@/context/CanteenContext';
 import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
@@ -8,7 +9,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useCanteen } from '@/context/CanteenContext';
 
 interface GlobalLoadingOverlayProps {
   visible: boolean;

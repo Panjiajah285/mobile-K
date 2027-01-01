@@ -639,8 +639,8 @@ export default function PengaturanScreen() {
               {/* Toggle Suara */}
               <View style={styles.switchRow}>
                 <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={styles.switchTitle}>🔔 Bunyi Notifikasi Suara</Text>
-                  <Text style={styles.switchDesc}>Bunyikan nada dering ketika pesanan Anda selesai dimasak di stan.</Text>
+                  <Text style={styles.switchTitle}>🔔 Bunyi & Getar Notifikasi Pesanan</Text>
+                  <Text style={styles.switchDesc}>Bunyikan nada dering dan getarkan perangkat ketika pesanan Anda selesai.</Text>
                 </View>
                 <Switch
                   value={soundAlerts}

@@ -1,7 +1,11 @@
+import { QrisPaymentCard } from '@/components/QrisPaymentCard';
+import { Order } from '@/constants/canteenData';
 import { useCanteen } from '@/context/CanteenContext';
+import { triggerOrderVibration } from '@/services/notifications';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -12,19 +16,72 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-const STEPS = [
+const PICKUP_STEPS = [
   { key: 'menunggu', label: 'Menunggu', icon: '⏳', desc: 'Pesanan masuk ke dapur stan' },
   { key: 'diproses', label: 'Dimasak', icon: '🍳', desc: 'Koki sedang memasak hidangan' },
   { key: 'siap', label: 'Siap Ambil', icon: '🔔', desc: 'Silakan ambil di stan kantin' },
   { key: 'selesai', label: 'Selesai', icon: '✔️', desc: 'Sudah diambil oleh siswa' },
 ];
 
+const DELIVERY_STEPS = [
+  { key: 'menunggu', label: 'Menunggu', icon: '⏳', desc: 'Pesanan masuk ke dapur stan' },
+  { key: 'diproses', label: 'Dimasak', icon: '🍳', desc: 'Koki sedang memasak hidangan' },
+  { key: 'siap', label: 'Diantar', icon: '🛵', desc: 'Kurir mengantar ke lokasi Anda' },
+  { key: 'selesai', label: 'Diterima', icon: '✔️', desc: 'Pesanan telah diterima' },
+];
+
+/**
+ * Merapikan format identitas pemesan dari data lama maupun baru:
+ * contoh "NIM: 202610192 (Kelas XII MIPA 2)" -> { nim: "202610192", kelas: "XII MIPA 2" }
+ */
+function parseStudentIdentity(rawClass?: string): { nim: string | null; kelas: string | null } {
+  const value = (rawClass || '').trim();
+  if (!value) return { nim: null, kelas: null };
+
+  const nimMatch = value.match(/(?:NIM\s*:\s*)?(\d{5,})/i);
+  const nim = nimMatch ? nimMatch[1] : null;
+
+  let cleaned = value
+    .replace(/NIM\s*:\s*\d+/gi, '')
+    .replace(/[()•|]/g, ' ')
+    .replace(/^\s*kelas\s+/i, '')
+    .replace(/\bkelas\s+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (nim && cleaned === nim) cleaned = '';
+
+  return {
+    nim,
+    kelas: cleaned || null,
+  };
+}
+
+/**
+ * Menghasilkan pola lebar garis barcode deterministik dari ID pesanan
+ * agar tampilan tiket rapi dan profesional di Android, iOS, & Web.
+ */
+function generateBarcodeBars(seed: string): number[] {
+  const bars: number[] = [];
+  for (let i = 0; i < 34; i++) {
+    const code = seed.charCodeAt(i % seed.length);
+    const width = ((code + i * 7) % 3) + 1;
+    bars.push(width);
+  }
+  return bars;
+}
+
 export default function AntreanScreen() {
-  const { orders, cancelOrder, user, activeTheme } = useCanteen();
+  const { orders, cancelOrder, updateOrderStatus, user, role, activeTheme } = useCanteen();
+  const isPengelola = role === 'pengelola';
   const [activeTab, setActiveTab] = useState<'saya' | 'semua' | 'riwayat'>('saya');
   const [searchQuery, setSearchQuery] = useState('');
   const [chimeNotice, setChimeNotice] = useState<string | null>(null);
+  const [qrisOrder, setQrisOrder] = useState<Order | null>(null);
   const chimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Mahasiswa tidak boleh mengakses tab "semua" (privasi pesanan orang lain)
+  const effectiveTab = !isPengelola && activeTab === 'semua' ? 'saya' : activeTab;
 
   useEffect(() => {
     return () => {
@@ -37,23 +94,32 @@ export default function AntreanScreen() {
 
   const myOrders = useMemo(
     () =>
-      orders.filter(
-        (o) =>
-          !user ||
-          o.studentName.toLowerCase().includes(user.name.toLowerCase()) ||
-          o.studentClass.includes(user.username)
-      ),
+      orders.filter((o) => {
+        if (!user) return false;
+        const nameMatch = o.studentName.toLowerCase().includes(user.name.toLowerCase());
+        const nimMatch = user.username ? o.studentClass.includes(user.username) : false;
+        return nameMatch || nimMatch;
+      }),
     [orders, user]
   );
 
+  // Ringkasan antrean kantin secara anonim (tanpa membuka nama/NIM/item orang lain)
+  const activeQueueCount = useMemo(
+    () => orders.filter((o) => o.status === 'menunggu' || o.status === 'diproses').length,
+    [orders]
+  );
+  const estimatedWaitMinutes = activeQueueCount > 0 ? activeQueueCount * 4 : 0;
+
   const currentList = useMemo(() => {
-    let list = orders;
-    if (activeTab === 'saya') {
+    const sourceOrders = isPengelola ? orders : myOrders;
+    let list = sourceOrders;
+
+    if (effectiveTab === 'saya') {
       list = myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan');
-    } else if (activeTab === 'semua') {
+    } else if (effectiveTab === 'semua') {
       list = orders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan');
     } else {
-      list = orders.filter((o) => o.status === 'selesai' || o.status === 'dibatalkan');
+      list = sourceOrders.filter((o) => o.status === 'selesai' || o.status === 'dibatalkan');
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -61,13 +127,13 @@ export default function AntreanScreen() {
       list = list.filter(
         (o) =>
           o.queueNumber.toLowerCase().includes(q) ||
-          o.studentName.toLowerCase().includes(q) ||
+          (isPengelola && o.studentName.toLowerCase().includes(q)) ||
           o.items.some((i) => i.name.toLowerCase().includes(q))
       );
     }
 
     return list;
-  }, [orders, myOrders, activeTab, searchQuery]);
+  }, [orders, myOrders, isPengelola, effectiveTab, searchQuery]);
 
   const handleCancel = useCallback((orderId: string, queueNum: string) => {
     const confirmAction = () => {
@@ -96,16 +162,34 @@ export default function AntreanScreen() {
   }, [cancelOrder]);
 
   const handlePlayChime = useCallback((queueNum: string) => {
+    triggerOrderVibration('ready');
     if (chimeTimerRef.current) {
       clearTimeout(chimeTimerRef.current);
     }
-    const notice = `🔔 [TING TUNG!] Panggilan untuk Nomor Antrean ${queueNum}! Pesanan sudah siap diambil hangat di stan kantin.`;
+    const notice = `🔔 [TING TUNG!] Panggilan untuk Nomor Antrean ${queueNum}! Pesanan sudah siap.`;
     setChimeNotice(notice);
     chimeTimerRef.current = setTimeout(() => {
       setChimeNotice(null);
       chimeTimerRef.current = null;
     }, 4000);
   }, []);
+
+  const handleMarkCompleted = useCallback(
+    (order: Order) => {
+      updateOrderStatus(order.id, 'selesai');
+      if (chimeTimerRef.current) {
+        clearTimeout(chimeTimerRef.current);
+      }
+      setChimeNotice(
+        `🎉 Pesanan ${order.queueNumber} selesai! Getar & notifikasi telah dikirim.`
+      );
+      chimeTimerRef.current = setTimeout(() => {
+        setChimeNotice(null);
+        chimeTimerRef.current = null;
+      }, 4500);
+    },
+    [updateOrderStatus]
+  );
 
   const getStepIndex = (status: string) => {
     switch (status) {
@@ -122,16 +206,26 @@ export default function AntreanScreen() {
     }
   };
 
-  const getStatusBadge = (status: string) => {
+  const getStatusBadge = (status: string, isDelivery: boolean) => {
     switch (status) {
       case 'siap':
-        return { bg: '#dcfce7', text: '#15803d', border: '#86efac', label: '🔔 SIAP DIAMBIL DI STAN' };
+        return {
+          bg: '#dcfce7',
+          text: '#15803d',
+          border: '#86efac',
+          label: isDelivery ? '🛵 SEDANG DIANTAR' : '🔔 SIAP DIAMBIL DI STAN',
+        };
       case 'diproses':
         return { bg: '#fef3c7', text: '#b45309', border: '#fde68a', label: '🍳 SEDANG DIMASAK' };
       case 'menunggu':
         return { bg: '#e0f2fe', text: '#0369a1', border: '#bae6fd', label: '⏳ DALAM ANTREAN' };
       case 'selesai':
-        return { bg: '#f1f5f9', text: '#475569', border: '#cbd5e1', label: '✔️ SUDAH DIAMBIL' };
+        return {
+          bg: '#f1f5f9',
+          text: '#475569',
+          border: '#cbd5e1',
+          label: isDelivery ? '✔️ SUDAH DITERIMA' : '✔️ SUDAH DIAMBIL',
+        };
       case 'dibatalkan':
         return { bg: '#fee2e2', text: '#b91c1c', border: '#fca5a5', label: '❌ DIBATALKAN' };
       default:
@@ -145,11 +239,25 @@ export default function AntreanScreen() {
 
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.title}>Antrean</Text>
+          <Text style={styles.title}>{isPengelola ? 'Antrean Kantin' : 'Pesanan Saya'}</Text>
           <Text style={styles.subtitle}>
-            Pantau status pesananmu.
+            {isPengelola
+              ? 'Kelola dan panggil semua nomor antrean aktif.'
+              : 'Pantau status tiket dan riwayat pesanan pribadimu.'}
           </Text>
         </View>
+
+        {/* Ringkasan Antrean Kantin Anonim (untuk mahasiswa tanpa membuka privasi orang lain) */}
+        {!isPengelola && (
+          <View style={[styles.queueSummaryStrip, { borderColor: activeTheme.primarySoft }]}>
+            <Text style={styles.queueSummaryIcon}>📊</Text>
+            <Text style={styles.queueSummaryText}>
+              {activeQueueCount > 0
+                ? `${activeQueueCount} antrean sedang diproses di kantin • Estimasi ±${estimatedWaitMinutes} mnt`
+                : 'Kantin sedang tidak ramai • Pesanan bisa langsung diproses'}
+            </Text>
+          </View>
+        )}
 
         {/* Chime Announcement Toast */}
         {chimeNotice && (
@@ -159,50 +267,52 @@ export default function AntreanScreen() {
           </View>
         )}
 
-        {/* Tab Switcher */}
+        {/* Tab Switcher (RBAC: Mahasiswa hanya melihat Aktif & Riwayat milik pribadi) */}
         <View style={styles.tabContainer}>
           <TouchableOpacity
             onPress={() => setActiveTab('saya')}
             style={[
               styles.tabBtn,
-              activeTab === 'saya' && styles.tabBtnActive,
+              effectiveTab === 'saya' && styles.tabBtnActive,
             ]}>
             <Text
               style={[
                 styles.tabBtnText,
-                activeTab === 'saya' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
+                effectiveTab === 'saya' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
               ]}>
-              Saya ({myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
+              Aktif ({myOrders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => setActiveTab('semua')}
-            style={[
-              styles.tabBtn,
-              activeTab === 'semua' && styles.tabBtnActive,
-            ]}>
-            <Text
+          {isPengelola && (
+            <TouchableOpacity
+              onPress={() => setActiveTab('semua')}
               style={[
-                styles.tabBtnText,
-                activeTab === 'semua' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
+                styles.tabBtn,
+                effectiveTab === 'semua' && styles.tabBtnActive,
               ]}>
-              Semua ({orders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  effectiveTab === 'semua' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
+                ]}>
+                Semua ({orders.filter((o) => o.status !== 'selesai' && o.status !== 'dibatalkan').length})
+              </Text>
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             onPress={() => setActiveTab('riwayat')}
             style={[
               styles.tabBtn,
-              activeTab === 'riwayat' && styles.tabBtnActive,
+              effectiveTab === 'riwayat' && styles.tabBtnActive,
             ]}>
             <Text
               style={[
                 styles.tabBtnText,
-                activeTab === 'riwayat' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
+                effectiveTab === 'riwayat' && [styles.tabBtnTextActive, { color: activeTheme.primaryDark }],
               ]}>
-              Riwayat
+              Riwayat ({(isPengelola ? orders : myOrders).filter((o) => o.status === 'selesai' || o.status === 'dibatalkan').length})
             </Text>
           </TouchableOpacity>
         </View>
@@ -212,7 +322,11 @@ export default function AntreanScreen() {
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
             style={styles.searchInput}
-            placeholder="Cari nomor antrean (A-024) atau nama makanan..."
+            placeholder={
+              isPengelola
+                ? 'Cari nomor antrean, nama pemesan, atau menu...'
+                : 'Cari nomor antrean atau nama menu...'
+            }
             placeholderTextColor="#94a3b8"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -229,24 +343,31 @@ export default function AntreanScreen() {
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>📦</Text>
             <Text style={styles.emptyTitle}>
-              {activeTab === 'saya'
+              {effectiveTab === 'saya'
                 ? 'Belum Ada Pesanan Berjalan'
-                : activeTab === 'semua'
+                : effectiveTab === 'semua'
                 ? 'Semua Antrean Selesai'
                 : 'Belum Ada Riwayat Pesanan'}
             </Text>
             <Text style={styles.emptyText}>
-              {activeTab === 'saya'
-                ? 'Pesan makanan lezat dari tab Menu untuk mendapatkan nomor antrean digital!'
+              {effectiveTab === 'saya'
+                ? 'Pesan makanan lezat dari tab Menu untuk mendapatkan nomor antrean digital pribadimu!'
+                : effectiveTab === 'riwayat'
+                ? 'Riwayat pesanan yang sudah selesai atau dibatalkan akan tampil di sini.'
                 : 'Kantin saat ini sedang santai atau pesanan sebelumnya sudah diserahkan.'}
             </Text>
           </View>
         ) : (
           currentList.map((order) => {
-            const badge = getStatusBadge(order.status);
+            const isDelivery = order.deliveryMethod === 'antar';
+            const steps = isDelivery ? DELIVERY_STEPS : PICKUP_STEPS;
+            const badge = getStatusBadge(order.status, isDelivery);
             const currentStepIdx = getStepIndex(order.status);
             const isReady = order.status === 'siap';
             const canCancel = order.status === 'menunggu';
+            const showQrisBtn = order.paymentMethod.includes('QRIS') && order.status === 'menunggu';
+            const identity = parseStudentIdentity(order.studentClass);
+            const barcodeBars = generateBarcodeBars(order.id);
 
             return (
               <View
@@ -259,32 +380,55 @@ export default function AntreanScreen() {
                 {/* Ready Callout Alert Banner */}
                 {isReady && (
                   <View style={styles.readyBanner}>
-                    <Text style={styles.readyBannerIcon}>🎉</Text>
+                    <Text style={styles.readyBannerIcon}>{isDelivery ? '🛵' : '🎉'}</Text>
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.readyBannerTitle}>PESANAN SUDAH SIAP DIAMBIL!</Text>
+                      <Text style={styles.readyBannerTitle}>
+                        {isDelivery ? 'PESANAN SEDANG DIANTAR!' : 'PESANAN SUDAH SIAP DIAMBIL!'}
+                      </Text>
                       <Text style={styles.readyBannerDesc}>
-                        Silakan menuju stan dan tunjukkan tiket digital ini ke petugas kasir.
+                        {isDelivery
+                          ? `Menuju ${order.deliveryLocation || 'lokasi Anda'}. Tekan Diterima saat sudah sampai.`
+                          : 'Silakan menuju stan dan tunjukkan tiket digital ini ke petugas kasir.'}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      onPress={() => handlePlayChime(order.queueNumber)}
-                      style={styles.chimeBtn}>
-                      <Text style={styles.chimeBtnText}>🔔 Bel</Text>
-                    </TouchableOpacity>
+                    {isPengelola && (
+                      <TouchableOpacity
+                        onPress={() => handlePlayChime(order.queueNumber)}
+                        style={styles.chimeBtn}>
+                        <Text style={styles.chimeBtnText}>🔔 Bel</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 )}
 
                 {/* Ticket Top: Queue Number & Live Badge */}
                 <View style={styles.cardHeader}>
                   <View>
-                    <Text style={styles.queueLabel}>TIKET ANTREAN DIGITAL</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={styles.queueLabel}>TIKET ANTREAN DIGITAL</Text>
+                      <View
+                        style={[
+                          styles.deliveryTagPill,
+                          { backgroundColor: isDelivery ? '#ede9fe' : '#e0f2fe' },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.deliveryTagText,
+                            { color: isDelivery ? '#6d28d9' : '#0369a1' },
+                          ]}>
+                          {isDelivery ? '🛵 DIANTAR' : '🏃 DIAMBIL'}
+                        </Text>
+                      </View>
+                    </View>
                     <View style={styles.queueNumberRow}>
                       <Text style={[styles.queueNumber, { color: activeTheme.primary }]}>
                         {order.queueNumber}
                       </Text>
                       {isReady && (
                         <View style={styles.livePulsePill}>
-                          <Text style={styles.livePulseText}>● SIAP AMBIL</Text>
+                          <Text style={styles.livePulseText}>
+                            {isDelivery ? '● DIANTAR' : '● SIAP AMBIL'}
+                          </Text>
                         </View>
                       )}
                     </View>
@@ -304,7 +448,7 @@ export default function AntreanScreen() {
                 {/* Visual Step Tracker */}
                 {order.status !== 'dibatalkan' && (
                   <View style={styles.stepTracker}>
-                    {STEPS.map((step, idx) => {
+                    {steps.map((step, idx) => {
                       const isCompleted = currentStepIdx >= idx;
                       const isCurrent = currentStepIdx === idx;
                       return (
@@ -326,7 +470,7 @@ export default function AntreanScreen() {
                               ]}>
                               <Text style={styles.stepIcon}>{step.icon}</Text>
                             </View>
-                            {idx < STEPS.length - 1 && (
+                            {idx < steps.length - 1 && (
                               <View
                                 style={[
                                   styles.stepLine,
@@ -356,34 +500,90 @@ export default function AntreanScreen() {
                   <View style={styles.notchRight} />
                 </View>
 
-                {/* Student & Slot Details */}
+                {/* Student & Slot Details — rapi terpisah & anti overflow */}
                 <View style={styles.metaGrid}>
                   <View style={styles.metaRow}>
-                    <Text style={styles.metaLabel}>Pemesan:</Text>
-                    <Text style={styles.metaVal}>
-                      👤 {order.studentName} ({order.studentClass})
+                    <Text style={styles.metaLabel}>Pemesan</Text>
+                    <Text style={styles.metaVal} numberOfLines={2}>
+                      {order.studentName}
                     </Text>
                   </View>
+                  {identity.nim && (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>NIM / NISN</Text>
+                      <Text style={styles.metaVal}>{identity.nim}</Text>
+                    </View>
+                  )}
+                  {identity.kelas && (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>Kelas</Text>
+                      <Text style={styles.metaVal} numberOfLines={2}>
+                        {identity.kelas}
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.metaRow}>
-                    <Text style={styles.metaLabel}>Jam Ambil:</Text>
+                    <Text style={styles.metaLabel}>Penerimaan</Text>
+                    <Text style={[styles.metaVal, { color: isDelivery ? '#6d28d9' : '#0369a1', fontWeight: '800' }]}>
+                      {isDelivery ? '🛵 Diantar ke Lokasi' : '🏃 Ambil Sendiri'}
+                    </Text>
+                  </View>
+                  {isDelivery && (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>Lokasi Antar</Text>
+                      <Text style={[styles.metaVal, { color: '#6d28d9' }]} numberOfLines={2}>
+                        📍 {order.deliveryLocation || 'Lokasi belum diisi'}
+                      </Text>
+                    </View>
+                  )}
+                  {isDelivery && order.deliveryNote ? (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>Catatan Antar</Text>
+                      <Text style={[styles.metaVal, { fontStyle: 'italic' }]} numberOfLines={2}>
+                        &quot;{order.deliveryNote}&quot;
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>{isDelivery ? 'Jam Antar' : 'Jam Ambil'}</Text>
                     <Text style={[styles.metaVal, { color: activeTheme.primaryDark, fontWeight: '800' }]}>
-                      ⏱️ {order.pickupSlot}
+                      {order.pickupSlot}
                     </Text>
                   </View>
                   <View style={styles.metaRow}>
-                    <Text style={styles.metaLabel}>Pembayaran:</Text>
-                    <Text style={styles.metaVal}>💳 {order.paymentMethod}</Text>
+                    <Text style={styles.metaLabel}>Pembayaran</Text>
+                    <Text style={styles.metaVal}>{order.paymentMethod}</Text>
                   </View>
+                  {isDelivery && (order.deliveryFee ?? 0) > 0 && (
+                    <View style={styles.metaRow}>
+                      <Text style={styles.metaLabel}>Biaya Antar</Text>
+                      <Text style={styles.metaVal}>
+                        Rp {(order.deliveryFee ?? 0).toLocaleString('id-ID')}
+                      </Text>
+                    </View>
+                  )}
                   <View style={styles.metaRow}>
-                    <Text style={styles.metaLabel}>Waktu Pesan:</Text>
-                    <Text style={styles.metaVal}>🕒 {order.createdAt}</Text>
+                    <Text style={styles.metaLabel}>Waktu Pesan</Text>
+                    <Text style={styles.metaVal}>{order.createdAt}</Text>
                   </View>
                 </View>
 
-                {/* Barcode Simulation Strip */}
+                {/* Crisp Digital Barcode Strip */}
                 <View style={styles.barcodeStrip}>
-                  <Text style={styles.barcodeText}>||| | |||| || ||| |||| | ||| |||| |</Text>
-                  <Text style={styles.barcodeSub}>VALIDASI AMBIL: {order.id} • SCAN STAN</Text>
+                  <View style={styles.barcodeBarsRow}>
+                    {barcodeBars.map((barWidth, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.barcodeBar,
+                          { width: barWidth },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                  <Text style={styles.barcodeSub}>
+                    VALIDASI {isDelivery ? 'ANTAR' : 'AMBIL'}: {order.id} • SCAN STAN
+                  </Text>
                 </View>
 
                 {/* Item List */}
@@ -418,21 +618,46 @@ export default function AntreanScreen() {
                   </View>
 
                   <View style={styles.footerActionGroup}>
+                    {showQrisBtn && (
+                      <TouchableOpacity
+                        onPress={() => setQrisOrder(order)}
+                        style={styles.qrisBtn}>
+                        <Text style={styles.qrisBtnText}>📱 QRIS</Text>
+                      </TouchableOpacity>
+                    )}
+
                     {canCancel && (
                       <TouchableOpacity
                         onPress={() => handleCancel(order.id, order.queueNumber)}
                         style={styles.cancelBtn}>
-                        <Text style={styles.cancelBtnText}>✕ Batalkan</Text>
+                        <Text style={styles.cancelBtnText}>✕ Batal</Text>
                       </TouchableOpacity>
                     )}
 
-                    <TouchableOpacity
-                      onPress={() => handlePlayChime(order.queueNumber)}
-                      style={[styles.testSoundBtn, { backgroundColor: activeTheme.primarySoft, borderColor: activeTheme.primary }]}>
-                      <Text style={[styles.testSoundBtnText, { color: activeTheme.primaryDark }]}>
-                        🔔 Panggil
-                      </Text>
-                    </TouchableOpacity>
+                    {order.status === 'diproses' && !isPengelola && (
+                      <View style={styles.cookingHintPill}>
+                        <Text style={styles.cookingHintText}>🍳 Disiapkan dapur</Text>
+                      </View>
+                    )}
+
+                    {isReady && (
+                      <TouchableOpacity
+                        onPress={() => handleMarkCompleted(order)}
+                        style={styles.finishOrderBtn}>
+                        <Text style={styles.finishOrderBtnText}>✓ Diterima</Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {/* Tombol Panggil khusus Pengelola Kantin (RBAC) */}
+                    {isPengelola && order.status !== 'selesai' && order.status !== 'dibatalkan' && (
+                      <TouchableOpacity
+                        onPress={() => handlePlayChime(order.queueNumber)}
+                        style={[styles.testSoundBtn, { backgroundColor: activeTheme.primarySoft, borderColor: activeTheme.primary }]}>
+                        <Text style={[styles.testSoundBtnText, { color: activeTheme.primaryDark }]}>
+                          🔔 Panggil
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 </View>
               </View>
@@ -442,6 +667,39 @@ export default function AntreanScreen() {
 
         <View style={{ height: 28 }} />
       </ScrollView>
+
+      {/* Modal Lihat / Perbarui QRIS Pesanan */}
+      <Modal
+        visible={qrisOrder !== null}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setQrisOrder(null)}>
+        <View style={styles.qrisModalOverlay}>
+          <View style={styles.qrisModalCard}>
+            <View style={styles.qrisModalHeader}>
+              <Text style={styles.qrisModalTitle}>
+                QRIS Pesanan {qrisOrder?.queueNumber}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setQrisOrder(null)}
+                style={styles.qrisModalCloseBtn}>
+                <Text style={styles.qrisModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+            {qrisOrder && (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <QrisPaymentCard
+                  amount={qrisOrder.totalAmount}
+                  purposeLabel={`Pesanan ${qrisOrder.queueNumber} • ${qrisOrder.studentName}`}
+                  referencePrefix={qrisOrder.queueNumber}
+                  primaryColor={activeTheme.primary}
+                  size={196}
+                />
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -472,6 +730,25 @@ const styles = StyleSheet.create({
     color: '#64748b',
     marginTop: 2,
     lineHeight: 18,
+  },
+  queueSummaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderWidth: 1.5,
+    gap: 8,
+  },
+  queueSummaryIcon: {
+    fontSize: 14,
+  },
+  queueSummaryText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
   },
   chimeBanner: {
     flexDirection: 'row',
@@ -697,7 +974,9 @@ const styles = StyleSheet.create({
     borderWidth: 2.5,
   },
   stepIcon: {
-    fontSize: 13,
+    fontSize: 14,
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   stepLabel: {
     fontSize: 10,
@@ -747,43 +1026,55 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
   },
   metaGrid: {
-    gap: 4,
+    gap: 6,
   },
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 12,
   },
   metaLabel: {
     fontSize: 12,
     color: '#64748b',
-    fontWeight: '500',
+    fontWeight: '600',
+    minWidth: 92,
   },
   metaVal: {
+    flex: 1,
+    flexShrink: 1,
     fontSize: 12,
     color: '#1e293b',
     fontWeight: '700',
+    textAlign: 'right',
   },
   barcodeStrip: {
     backgroundColor: '#f8fafc',
     borderRadius: 12,
-    padding: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#e2e8f0',
-    gap: 2,
+    gap: 8,
   },
-  barcodeText: {
-    fontSize: 14,
-    fontWeight: '900',
-    color: '#0f172a',
-    letterSpacing: 4,
-    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+  barcodeBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    height: 30,
+  },
+  barcodeBar: {
+    height: 30,
+    backgroundColor: '#0f172a',
+    borderRadius: 0.5,
   },
   barcodeSub: {
     fontSize: 9,
     color: '#64748b',
     fontWeight: '700',
-    letterSpacing: 1,
+    letterSpacing: 0.8,
   },
   itemsBox: {
     backgroundColor: '#f8fafc',
@@ -821,7 +1112,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: 8,
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: '#f1f5f9',
   },
@@ -836,7 +1129,22 @@ const styles = StyleSheet.create({
   },
   footerActionGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
     gap: 8,
+  },
+  cookingHintPill: {
+    backgroundColor: '#fef3c7',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  cookingHintText: {
+    color: '#b45309',
+    fontSize: 11,
+    fontWeight: '800',
   },
   cancelBtn: {
     backgroundColor: '#fee2e2',
@@ -860,5 +1168,77 @@ const styles = StyleSheet.create({
   testSoundBtnText: {
     fontSize: 11,
     fontWeight: '800',
+  },
+  deliveryTagPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  deliveryTagText: {
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  qrisBtn: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  qrisBtnText: {
+    color: '#b91c1c',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  finishOrderBtn: {
+    backgroundColor: '#059669',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  finishOrderBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  qrisModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  qrisModalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 22,
+    width: '100%',
+    maxWidth: 420,
+    maxHeight: '88%',
+    padding: 16,
+  },
+  qrisModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  qrisModalTitle: {
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#0f172a',
+  },
+  qrisModalCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#f1f5f9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qrisModalCloseText: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#64748b',
   },
 });

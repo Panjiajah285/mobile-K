@@ -3,6 +3,7 @@ import { ThemedView } from '@/components/themed-view';
 import { Collapsible } from '@/components/ui/collapsible';
 import { MaxContentWidth } from '@/constants/theme';
 import { useCanteen } from '@/context/CanteenContext';
+import { router } from 'expo-router';
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -49,9 +50,9 @@ export default function HelpScreen() {
                   1. Masuk ke tab <ThemedText type="smallBold">🍱 Menu</ThemedText>.{'\n'}
                   2. Pilih makanan atau minuman favorit Anda.{'\n'}
                   3. Klik <ThemedText type="smallBold">+ Pesan</ThemedText> dan buka keranjang belanja.{'\n'}
-                  4. Tambahkan catatan bila ada permintaan khusus (misal: &quot;tidak pedas&quot;).{'\n'}
-                  5. Pilih jam istirahat pengambilan dan konfirmasi pesanan.{'\n'}
-                  6. Pantau status pembuatan di tab <ThemedText type="smallBold">📋 Status Antrean</ThemedText>.
+                  4. Pilih metode penerimaan: <ThemedText type="smallBold">Ambil Sendiri</ThemedText> (Gratis) atau <ThemedText type="smallBold">Diantar</ThemedText> ke lokasi sekolah (+Rp 2.000).{'\n'}
+                  5. Pilih jam istirahat & metode bayar (SmartPay / QRIS Dinamis / Tunai).{'\n'}
+                  6. Pantau status pembuatan di tab <ThemedText type="smallBold">📋 Antrean</ThemedText> — perangkat akan bergetar & memberi notifikasi saat pesanan selesai.
                 </ThemedText>
               </ThemedView>
             </Collapsible>
@@ -96,6 +97,23 @@ export default function HelpScreen() {
               </ThemedView>
             </Collapsible>
           </View>
+
+          {/* Tombol Inspirasi Menu (API Eksternal — Modul 2 & 3) */}
+          <TouchableOpacity
+            onPress={() => router.push('/inspirasi?limit=6' as any)}
+            style={[styles.replayOnboardingBtn, { borderColor: '#0284c7' }]}
+            activeOpacity={0.8}>
+            <Text style={styles.replayOnboardingIcon}>🌐</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.replayOnboardingTitle, { color: '#0369a1' }]}>
+                Inspirasi Menu Kantin (API Eksternal)
+              </Text>
+              <Text style={styles.replayOnboardingDesc}>
+                Lihat rekomendasi resep dari endpoint eksternal via Stack.Screen & fetch() async.
+              </Text>
+            </View>
+            <Text style={[styles.replayOnboardingArrow, { color: '#0284c7' }]}>➔</Text>
+          </TouchableOpacity>
 
           {/* Tombol Lihat Ulang Onboarding */}
           <TouchableOpacity

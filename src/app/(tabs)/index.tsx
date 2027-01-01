@@ -2,9 +2,15 @@ import { JwtTokenInspectorModal } from '@/components/JwtTokenInspectorModal';
 import { LoginModal } from '@/components/LoginModal';
 import { MenuItemCard } from '@/components/MenuItemCard';
 import { MenuItemDetailModal } from '@/components/MenuItemDetailModal';
+import { QrisPaymentCard } from '@/components/QrisPaymentCard';
 import { ThemeModal } from '@/components/ThemeModal';
 import { TopUpModal } from '@/components/TopUpModal';
-import { MenuItem } from '@/constants/canteenData';
+import {
+  DELIVERY_FEE,
+  DELIVERY_LOCATIONS,
+  DeliveryMethod,
+  MenuItem,
+} from '@/constants/canteenData';
 import { useCanteen } from '@/context/CanteenContext';
 import { router } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -105,6 +111,9 @@ export default function HomeScreen() {
   const [isBalanceHidden, setIsBalanceHidden] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('SmartPay (Saldo Kartu)');
   const [pickupSlot, setPickupSlot] = useState('Istirahat 1 (09.45 - 10.15)');
+  const [deliveryMethod, setDeliveryMethod] = useState<DeliveryMethod>('ambil');
+  const [deliveryLocation, setDeliveryLocation] = useState('');
+  const [deliveryNote, setDeliveryNote] = useState('');
   const [editingNoteItemId, setEditingNoteItemId] = useState<string | null>(null);
 
   // Voucher state
@@ -176,7 +185,8 @@ export default function HomeScreen() {
     [cart]
   );
   const discountAmount = appliedVoucher ? appliedVoucher.discount : 0;
-  const cartTotalPrice = Math.max(0, rawCartTotalPrice - discountAmount);
+  const deliveryFee = deliveryMethod === 'antar' ? DELIVERY_FEE : 0;
+  const cartTotalPrice = Math.max(0, rawCartTotalPrice - discountAmount + deliveryFee);
   const isBalanceInsufficient = paymentMethod.includes('SmartPay') && balance < cartTotalPrice;
 
   const handleApplyVoucher = useCallback(() => {
@@ -210,6 +220,13 @@ export default function HomeScreen() {
   const handleCheckout = useCallback(() => {
     if (cart.length === 0) return;
 
+    if (deliveryMethod === 'antar' && !deliveryLocation.trim()) {
+      const msg = 'Harap isi lokasi pengantaran (misal: Ruang Kelas XII MIPA 2 / Perpustakaan).';
+      if (Platform.OS === 'web') alert(msg);
+      else Alert.alert('Lokasi Antar Belum Diisi', msg);
+      return;
+    }
+
     if (isBalanceInsufficient) {
       const msg = 'Saldo SmartPay Anda tidak mencukupi untuk pesanan ini. Silakan isi saldo terlebih dahulu.';
       if (Platform.OS === 'web') alert(msg);
@@ -217,15 +234,48 @@ export default function HomeScreen() {
       return;
     }
 
-    const queueNum = checkout(paymentMethod, pickupSlot, user?.name, user?.detail, discountAmount);
+    const cleanStudentIdentity =
+      user?.nim && user?.majorOrClass
+        ? `${user.nim} • ${user.majorOrClass}`
+        : user?.majorOrClass || user?.nim || user?.detail;
+
+    const queueNum = checkout(
+      paymentMethod,
+      pickupSlot,
+      user?.name,
+      cleanStudentIdentity,
+      discountAmount,
+      {
+        method: deliveryMethod,
+        location: deliveryMethod === 'antar' ? deliveryLocation.trim() : undefined,
+        note: deliveryMethod === 'antar' ? deliveryNote.trim() : undefined,
+        fee: deliveryFee,
+      }
+    );
     setIsCartVisible(false);
     setAppliedVoucher(null);
     setVoucherCode('');
 
-    const successMsg = `Pesanan Berhasil Disimpan!\nNomor Antrean Anda: ${queueNum}.\nSilakan pantau pesanan Anda di tab Antrean.`;
+    const methodInfo =
+      deliveryMethod === 'antar'
+        ? `Pesanan akan diantar ke: ${deliveryLocation.trim()}.`
+        : 'Silakan ambil di stan kantin sesuai jadwal.';
+    const successMsg = `Pesanan Berhasil Disimpan!\nNomor Antrean Anda: ${queueNum}.\n${methodInfo}\nAnda akan menerima notifikasi & getaran saat pesanan selesai.`;
     if (Platform.OS === 'web') alert(successMsg);
     else Alert.alert('Pesanan Diterima 🎉', successMsg);
-  }, [cart.length, isBalanceInsufficient, checkout, paymentMethod, pickupSlot, user?.name, user?.detail, discountAmount]);
+  }, [
+    cart.length,
+    deliveryMethod,
+    deliveryLocation,
+    deliveryNote,
+    deliveryFee,
+    isBalanceInsufficient,
+    checkout,
+    paymentMethod,
+    pickupSlot,
+    user,
+    discountAmount,
+  ]);
 
   const handleInspectMenu = useCallback(async (item: MenuItem) => {
     try {
@@ -540,7 +590,9 @@ export default function HomeScreen() {
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>Rincian Pesanan</Text>
-                <Text style={styles.modalSubtitle}>{cartTotalCount} item siap diantar / diambil</Text>
+                <Text style={styles.modalSubtitle}>
+                  {cartTotalCount} item • {deliveryMethod === 'antar' ? 'Diantar ke Lokasi' : 'Diambil di Stan'}
+                </Text>
               </View>
               <TouchableOpacity onPress={() => setIsCartVisible(false)} style={styles.modalCloseBtn}>
                 <Text style={styles.modalCloseText}>✕</Text>
@@ -663,7 +715,108 @@ export default function HomeScreen() {
                 )}
               </View>
 
-              <Text style={styles.formLabel}>Waktu Pengambilan di Stan</Text>
+              {/* Pilihan Metode Penerimaan: Diambil vs Diantar */}
+              <Text style={styles.formLabel}>Metode Penerimaan Pesanan</Text>
+              <View style={styles.deliveryToggleRow}>
+                <TouchableOpacity
+                  onPress={() => setDeliveryMethod('ambil')}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.deliveryOptionCard,
+                    deliveryMethod === 'ambil' && {
+                      backgroundColor: primarySoftColor,
+                      borderColor: primaryColor,
+                    },
+                  ]}>
+                  <Text style={styles.deliveryOptionIcon}>🏃</Text>
+                  <Text
+                    style={[
+                      styles.deliveryOptionTitle,
+                      deliveryMethod === 'ambil' && { color: primaryDarkColor },
+                    ]}>
+                    Ambil Sendiri
+                  </Text>
+                  <Text style={styles.deliveryOptionSub}>Gratis • Ambil di stan</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setDeliveryMethod('antar');
+                    if (!deliveryLocation && user?.majorOrClass) {
+                      setDeliveryLocation(user.majorOrClass);
+                    }
+                  }}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.deliveryOptionCard,
+                    deliveryMethod === 'antar' && {
+                      backgroundColor: primarySoftColor,
+                      borderColor: primaryColor,
+                    },
+                  ]}>
+                  <Text style={styles.deliveryOptionIcon}>🛵</Text>
+                  <Text
+                    style={[
+                      styles.deliveryOptionTitle,
+                      deliveryMethod === 'antar' && { color: primaryDarkColor },
+                    ]}>
+                    Diantar
+                  </Text>
+                  <Text style={styles.deliveryOptionSub}>
+                    +Rp {DELIVERY_FEE.toLocaleString('id-ID')} • Ke lokasi
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {deliveryMethod === 'antar' && (
+                <View style={styles.deliveryDetailsBox}>
+                  <Text style={styles.deliveryDetailsLabel}>Lokasi Pengantaran *</Text>
+                  <TextInput
+                    style={styles.deliveryInput}
+                    placeholder="Contoh: Ruang Kelas XII MIPA 2 / Lab Komputer"
+                    placeholderTextColor="#94a3b8"
+                    value={deliveryLocation}
+                    onChangeText={setDeliveryLocation}
+                  />
+                  <View style={styles.deliveryChipsWrap}>
+                    {DELIVERY_LOCATIONS.map((loc) => (
+                      <TouchableOpacity
+                        key={loc}
+                        onPress={() => setDeliveryLocation(loc)}
+                        style={[
+                          styles.deliveryChip,
+                          deliveryLocation === loc && {
+                            backgroundColor: primarySoftColor,
+                            borderColor: primaryColor,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.deliveryChipText,
+                            deliveryLocation === loc && { color: primaryDarkColor, fontWeight: '800' },
+                          ]}>
+                          {loc}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
+                  <Text style={[styles.deliveryDetailsLabel, { marginTop: 8 }]}>
+                    Catatan Pengantaran (Opsional)
+                  </Text>
+                  <TextInput
+                    style={styles.deliveryInput}
+                    placeholder="Contoh: Titip di meja depan / hubungi saat tiba"
+                    placeholderTextColor="#94a3b8"
+                    value={deliveryNote}
+                    onChangeText={setDeliveryNote}
+                  />
+                </View>
+              )}
+
+              <Text style={[styles.formLabel, { marginTop: 8 }]}>
+                {deliveryMethod === 'antar' ? 'Waktu Pengantaran' : 'Waktu Pengambilan di Stan'}
+              </Text>
               {[
                 'Istirahat 1 (09.45 - 10.15)',
                 'Istirahat 2 (12.00 - 12.30)',
@@ -688,8 +841,8 @@ export default function HomeScreen() {
               <Text style={[styles.formLabel, { marginTop: 14 }]}>Metode Pembayaran</Text>
               {[
                 { name: 'SmartPay (Saldo Kartu)', desc: `Saldo Anda: Rp ${balance.toLocaleString('id-ID')}` },
-                { name: 'QRIS Sekolah Digital', desc: 'Scan QRIS saat ambil di stan' },
-                { name: 'Tunai di Kasir Kantin', desc: 'Bayar uang pas saat mengambil' },
+                { name: 'QRIS Sekolah Digital', desc: 'Scan QRIS dinamis — bebas biaya admin' },
+                { name: 'Tunai di Kasir Kantin', desc: deliveryMethod === 'antar' ? 'Bayar uang pas saat pesanan tiba' : 'Bayar uang pas saat mengambil' },
               ].map((m) => (
                 <TouchableOpacity
                   key={m.name}
@@ -710,11 +863,35 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               ))}
 
+              {paymentMethod.includes('QRIS') && (
+                <View style={{ marginTop: 8 }}>
+                  <QrisPaymentCard
+                    amount={cartTotalPrice}
+                    purposeLabel={
+                      deliveryMethod === 'antar'
+                        ? `Pesanan Diantar • ${deliveryLocation || 'Lokasi Sekolah'}`
+                        : 'Pesanan Ambil di Stan Kantin'
+                    }
+                    referencePrefix="ORDER"
+                    primaryColor={primaryColor}
+                    size={172}
+                  />
+                </View>
+              )}
+
               <View style={styles.totalCalcCard}>
                 <View style={styles.calcRow}>
                   <Text style={styles.calcLabel}>Total Harga ({cartTotalCount} item)</Text>
                   <Text style={styles.calcValue}>Rp {rawCartTotalPrice.toLocaleString('id-ID')}</Text>
                 </View>
+                {deliveryMethod === 'antar' && (
+                  <View style={styles.calcRow}>
+                    <Text style={styles.calcLabel}>Biaya Pengantaran</Text>
+                    <Text style={styles.calcValue}>
+                      Rp {DELIVERY_FEE.toLocaleString('id-ID')}
+                    </Text>
+                  </View>
+                )}
                 {appliedVoucher && (
                   <View style={styles.calcRow}>
                     <Text style={[styles.calcLabel, { color: '#059669' }]}>Diskon Voucher</Text>
@@ -740,7 +917,13 @@ export default function HomeScreen() {
                   isBalanceInsufficient && styles.confirmOrderBtnDisabled,
                 ]}>
                 <Text style={styles.confirmOrderBtnText}>
-                  {isBalanceInsufficient ? 'Saldo Tidak Cukup' : 'Konfirmasi Pesanan Sekarang ➔'}
+                  {isBalanceInsufficient
+                    ? 'Saldo Tidak Cukup'
+                    : paymentMethod.includes('QRIS')
+                    ? 'Saya Sudah Bayar QRIS & Konfirmasi ➔'
+                    : deliveryMethod === 'antar'
+                    ? 'Pesan & Antar Sekarang ➔'
+                    : 'Konfirmasi Pesanan Sekarang ➔'}
                 </Text>
               </TouchableOpacity>
               <View style={{ height: 30 }} />
@@ -1714,6 +1897,79 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: '#64748b',
     marginTop: 1,
+  },
+  deliveryToggleRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  deliveryOptionCard: {
+    flex: 1,
+    backgroundColor: '#f8fafc',
+    borderWidth: 1.5,
+    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    gap: 2,
+  },
+  deliveryOptionIcon: {
+    fontSize: 22,
+  },
+  deliveryOptionTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0f172a',
+  },
+  deliveryOptionSub: {
+    fontSize: 10,
+    color: '#64748b',
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  deliveryDetailsBox: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 10,
+    gap: 6,
+  },
+  deliveryDetailsLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#334155',
+  },
+  deliveryInput: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 12,
+    color: '#0f172a',
+  },
+  deliveryChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  deliveryChip: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  deliveryChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#475569',
   },
   totalCalcCard: {
     backgroundColor: '#f8fafc',

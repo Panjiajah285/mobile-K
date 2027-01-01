@@ -8,7 +8,11 @@ import { useCanteen } from '@/context/CanteenContext';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-export function AppFlowManager() {
+interface AppFlowManagerProps {
+  children?: React.ReactNode;
+}
+
+export function AppFlowManager({ children }: AppFlowManagerProps) {
   const {
     user,
     hasCompletedOnboarding,
@@ -57,10 +61,10 @@ export function AppFlowManager() {
     );
   }
 
-  // 4. Main App (AppTabs)
+  // 4. Main App (Stack Navigator / AppTabs)
   return (
     <View style={styles.fullScreen}>
-      <AppTabs />
+      {children ?? <AppTabs />}
       <NotificationManager />
       <GlobalLoadingOverlay visible={isAppLoading} message={appLoadingMessage} />
     </View>

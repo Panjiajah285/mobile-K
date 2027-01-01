@@ -1,3 +1,4 @@
+import { QrisPaymentCard } from '@/components/QrisPaymentCard';
 import { useCanteen } from '@/context/CanteenContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -218,22 +219,15 @@ export const TopUpModal: React.FC<TopUpModalProps> = ({ visible, onClose }) => {
                 })}
               </View>
 
-              {/* QRIS Simulated Preview Card */}
+              {/* QRIS Dynamic Official-Style Card */}
               {selectedMethod === 'qris' && (
-                <View style={styles.qrisPreview}>
-                  <View style={styles.qrisHeader}>
-                    <Text style={styles.qrisTag}>QRIS Standar Nasional</Text>
-                    <Text style={styles.qrisIssuer}>SmartCanteen Pay</Text>
-                  </View>
-                  <View style={styles.qrMockBox}>
-                    <Text style={styles.qrMockSymbol}>⬛⬜⬛⬜⬛</Text>
-                    <Text style={styles.qrMockSymbol}>⬜⬛⬜⬛⬜</Text>
-                    <Text style={styles.qrMockSymbol}>⬛⬜⬛⬜⬛</Text>
-                  </View>
-                  <Text style={styles.qrisHint}>
-                    Verifikasi instan via GoPay, OVO, Dana, ShopeePay, BCA Mobile & Livin
-                  </Text>
-                </View>
+                <QrisPaymentCard
+                  amount={finalAmount > 0 ? finalAmount : 50000}
+                  purposeLabel={`Top Up SmartPay • ${user?.name || 'Siswa'}`}
+                  referencePrefix="TOPUP"
+                  primaryColor={activeTheme.primary}
+                  size={176}
+                />
               )}
 
               {/* Summary */}

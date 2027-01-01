@@ -1,4 +1,4 @@
-import { INITIAL_MENU, INITIAL_ORDERS, MenuItem, Order, OrderItem } from '@/constants/canteenData';
+import { DELIVERY_FEE, DeliveryMethod, INITIAL_MENU, INITIAL_ORDERS, MenuItem, Order, OrderItem } from '@/constants/canteenData';
 import { THEME_PRESETS, ThemePreset, ThemePresetKey } from '@/constants/theme';
 import { useAppLifecycle } from '@/hooks/useAppLifecycle';
 import { apiGetMenuById, apiLogin, apiLogout, ApiResponse } from '@/services/api';
@@ -10,6 +10,7 @@ import {
   saveNotificationsEnabled,
   scheduleLocalNotification,
   sendExpoPushNotification,
+  triggerOrderVibration,
 } from '@/services/notifications';
 import { createJwtToken } from '@/utils/jwt';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -47,6 +48,13 @@ export interface UserAccount {
   soundAlerts?: boolean;
 }
 
+export interface DeliveryOptions {
+  method: DeliveryMethod;
+  location?: string;
+  note?: string;
+  fee?: number;
+}
+
 interface CanteenContextType {
   user: UserAccount | null;
   role: 'siswa' | 'pengelola';
@@ -71,7 +79,14 @@ interface CanteenContextType {
   updateCartQty: (itemId: string, qty: number) => void;
   updateCartItemNote: (itemId: string, note: string) => void;
   clearCart: () => void;
-  checkout: (paymentMethod: string, pickupSlot: string, studentName?: string, studentClass?: string, discountAmount?: number) => string;
+  checkout: (
+    paymentMethod: string,
+    pickupSlot: string,
+    studentName?: string,
+    studentClass?: string,
+    discountAmount?: number,
+    deliveryOptions?: DeliveryOptions
+  ) => string;
   updateOrderStatus: (orderId: string, status: Order['status']) => void;
   cancelOrder: (orderId: string) => boolean;
   updateStock: (menuId: string, delta: number) => void;
@@ -455,10 +470,25 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const sendTestNotification = useCallback(
     async (route: string = '/antrean'): Promise<{ success: boolean; message: string }> => {
+      triggerOrderVibration('completed');
+      const title = 'SmartCanteen — Pesanan Selesai! 🎉';
+      const body = 'Simulasi getar & notifikasi pesanan selesai aktif! Ketuk untuk membuka Antrean.';
+
+      setLastNotification({
+        id: `test-${Date.now()}`,
+        title,
+        body,
+        data: { type: 'order_completed', screen: route },
+        receivedAt: new Date().toISOString(),
+        source: 'foreground',
+      });
+
       const localId = await scheduleLocalNotification(
-        'SmartCanteen — Notifikasi Uji 🔔',
-        'Ketuk notifikasi ini untuk langsung membuka halaman Antrean pesanan Anda!',
-        { type: 'order_status', screen: route }
+        title,
+        body,
+        { type: 'order_completed', screen: route },
+        0,
+        'completed'
       );
 
       if (expoPushTokenRef.current) {
@@ -466,12 +496,12 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
           expoPushTokenRef.current,
           'SmartCanteen — Push Test 🚀',
           'Push notification dari Expo Push Service berhasil terkirim!',
-          { type: 'order_status', screen: route }
+          { type: 'order_completed', screen: route }
         );
         if (pushRes.success) {
           return {
             success: true,
-            message: 'Notifikasi lokal & Push Notification (Expo Push Service) berhasil dikirim!',
+            message: 'Getar, Notifikasi lokal & Push Notification (Expo Push Service) berhasil dikirim!',
           };
         }
       }
@@ -479,13 +509,13 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (localId) {
         return {
           success: true,
-          message: 'Notifikasi lokal berhasil dijadwalkan di perangkat! (Remote push memerlukan Expo Push Token pada perangkat fisik / Development Build).',
+          message: 'Getar & notifikasi pesanan selesai berhasil dikirim ke perangkat!',
         };
       }
 
       return {
-        success: false,
-        message: 'Tidak dapat mengirim notifikasi. Pastikan izin notifikasi aktif dan uji di perangkat Android/iOS (bukan web).',
+        success: true,
+        message: 'Simulasi getar & banner notifikasi ditampilkan! (Notifikasi OS memerlukan izin aktif di Android/iOS).',
       };
     },
     []
@@ -675,7 +705,8 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pickupSlot: string,
       studentName?: string,
       studentClass?: string,
-      discountAmount = 0
+      discountAmount = 0,
+      deliveryOptions?: DeliveryOptions
     ): string => {
       const currentCart = cartRef.current;
       const currentOrders = ordersRef.current;
@@ -685,9 +716,16 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const resolvedName = studentName || currentUser?.name || 'Natania Oktaviani';
       const resolvedClass = studentClass || currentUser?.detail || 'NIM: 202610192';
+      const deliveryMethod: DeliveryMethod = deliveryOptions?.method || 'ambil';
+      const deliveryFee =
+        deliveryMethod === 'antar' ? (deliveryOptions?.fee ?? DELIVERY_FEE) : 0;
+      const deliveryLocation =
+        deliveryMethod === 'antar' ? (deliveryOptions?.location || '').trim() : undefined;
+      const deliveryNote =
+        deliveryMethod === 'antar' ? (deliveryOptions?.note || '').trim() : undefined;
 
       const rawTotal = currentCart.reduce((sum, item) => sum + item.price * item.qty, 0);
-      const totalAmount = Math.max(0, rawTotal - discountAmount);
+      const totalAmount = Math.max(0, rawTotal - discountAmount + deliveryFee);
       const newQueueNum = `A-0${currentOrders.length + 26}`;
       const newOrderId = `ORD-2026-0${currentOrders.length + 6}`;
 
@@ -701,8 +739,12 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
         status: 'menunggu',
         paymentMethod,
         pickupSlot,
+        deliveryMethod,
+        deliveryLocation,
+        deliveryNote,
+        deliveryFee,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        estimatedMinutes: 8,
+        estimatedMinutes: deliveryMethod === 'antar' ? 12 : 8,
       };
 
       if (paymentMethod.includes('SmartPay')) {
@@ -732,10 +774,26 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setCart([]);
 
       if (notificationsEnabledRef.current) {
+        const methodText =
+          deliveryMethod === 'antar'
+            ? `Diantar ke ${deliveryLocation || 'lokasi Anda'}`
+            : 'Diambil di stan';
+        const title = `Pesanan ${newQueueNum} Diterima! 🍱`;
+        const body = `${methodText} • Total Rp ${totalAmount.toLocaleString('id-ID')}.`;
+        setLastNotification({
+          id: `created-${Date.now()}`,
+          title,
+          body,
+          data: { type: 'order_created', screen: '/antrean', orderId: newOrderId, queueNumber: newQueueNum },
+          receivedAt: new Date().toISOString(),
+          source: 'foreground',
+        });
         scheduleLocalNotification(
-          `Pesanan ${newQueueNum} Diterima! 🍱`,
-          `Total Rp ${totalAmount.toLocaleString('id-ID')} • Ketuk untuk pantau antrean Anda.`,
-          { type: 'order_created', screen: '/antrean', orderId: newOrderId, queueNumber: newQueueNum }
+          title,
+          body,
+          { type: 'order_created', screen: '/antrean', orderId: newOrderId, queueNumber: newQueueNum },
+          0,
+          'orders'
         );
       }
 
@@ -751,12 +809,61 @@ export const CanteenProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setOrders(updated);
       saveOrders(updated);
 
-      if (status === 'siap' && targetOrder && notificationsEnabledRef.current) {
-        scheduleLocalNotification(
-          `Pesanan ${targetOrder.queueNumber} Siap Diambil! 🔔`,
-          `Silakan menuju stan kantin untuk mengambil pesanan atas nama ${targetOrder.studentName}.`,
-          { type: 'order_status', screen: '/antrean', orderId, queueNumber: targetOrder.queueNumber }
-        );
+      if (!targetOrder) return;
+      const isDelivery = targetOrder.deliveryMethod === 'antar';
+
+      if (status === 'siap') {
+        const title = isDelivery
+          ? `Pesanan ${targetOrder.queueNumber} Sedang Diantar! 🛵`
+          : `Pesanan ${targetOrder.queueNumber} Siap Diambil! 🔔`;
+        const body = isDelivery
+          ? `Kurir menuju ${targetOrder.deliveryLocation || 'lokasi Anda'} untuk ${targetOrder.studentName}.`
+          : `Silakan menuju stan kantin untuk mengambil pesanan atas nama ${targetOrder.studentName}.`;
+
+        if (notificationsEnabledRef.current) {
+          triggerOrderVibration('ready');
+          setLastNotification({
+            id: `ready-${orderId}-${Date.now()}`,
+            title,
+            body,
+            data: { type: 'order_status', screen: '/antrean', orderId, queueNumber: targetOrder.queueNumber },
+            receivedAt: new Date().toISOString(),
+            source: 'foreground',
+          });
+          scheduleLocalNotification(
+            title,
+            body,
+            { type: 'order_status', screen: '/antrean', orderId, queueNumber: targetOrder.queueNumber },
+            0,
+            'orders'
+          );
+        }
+      }
+
+      if (status === 'selesai') {
+        const title = `Pesanan ${targetOrder.queueNumber} Selesai! 🎉`;
+        const body = isDelivery
+          ? `Pesanan telah sampai di ${targetOrder.deliveryLocation || 'lokasi Anda'}. Selamat menikmati!`
+          : `Pesanan ${targetOrder.studentName} telah selesai diambil. Selamat menikmati!`;
+
+        if (notificationsEnabledRef.current) {
+          triggerOrderVibration('completed');
+          setLastNotification({
+            id: `completed-${orderId}-${Date.now()}`,
+            title,
+            body,
+            data: { type: 'order_completed', screen: '/antrean', orderId, queueNumber: targetOrder.queueNumber },
+            receivedAt: new Date().toISOString(),
+            source: 'foreground',
+          });
+          scheduleLocalNotification(
+            title,
+            body,
+            { type: 'order_completed', screen: '/antrean', orderId, queueNumber: targetOrder.queueNumber },
+            0,
+            'completed'
+          );
+        }
       }
     },
     [saveOrders]

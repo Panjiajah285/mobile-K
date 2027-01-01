@@ -22,6 +22,19 @@ export interface OrderItem {
   note?: string;
 }
 
+export type DeliveryMethod = 'ambil' | 'antar';
+
+export const DELIVERY_FEE = 2000;
+
+export const DELIVERY_LOCATIONS = [
+  'Ruang Kelas',
+  'Perpustakaan',
+  'Lab Komputer',
+  'Ruang OSIS',
+  'Ruang Guru',
+  'Gazebo / Taman',
+];
+
 export interface Order {
   id: string;
   queueNumber: string;
@@ -32,6 +45,10 @@ export interface Order {
   status: 'menunggu' | 'diproses' | 'siap' | 'selesai' | 'dibatalkan';
   paymentMethod: string;
   pickupSlot: string;
+  deliveryMethod?: DeliveryMethod;
+  deliveryLocation?: string;
+  deliveryNote?: string;
+  deliveryFee?: number;
   createdAt: string;
   estimatedMinutes: number;
 }
@@ -143,6 +160,8 @@ export const INITIAL_ORDERS: Order[] = [
     status: "siap",
     paymentMethod: "SmartPay (Saldo Kartu)",
     pickupSlot: "Istirahat 2 (12.00 - 12.30)",
+    deliveryMethod: "ambil",
+    deliveryFee: 0,
     createdAt: "11:42",
     estimatedMinutes: 0
   },
@@ -154,10 +173,14 @@ export const INITIAL_ORDERS: Order[] = [
     items: [
       { id: "menu-8", name: "Paket Hemat: Ayam Geprek + Es Teh", price: 18000, qty: 1, note: "Pedas sedang" }
     ],
-    totalAmount: 18000,
+    totalAmount: 20000,
     status: "diproses",
     paymentMethod: "Tunai di Kasir",
     pickupSlot: "Istirahat 2 (12.00 - 12.30)",
+    deliveryMethod: "antar",
+    deliveryLocation: "Ruang Kelas XI Bahasa (Lt. 2)",
+    deliveryNote: "Titip di meja depan dekat pintu",
+    deliveryFee: DELIVERY_FEE,
     createdAt: "11:50",
     estimatedMinutes: 5
   },
@@ -171,8 +194,10 @@ export const INITIAL_ORDERS: Order[] = [
     ],
     totalAmount: 15000,
     status: "menunggu",
-    paymentMethod: "QRIS Sekolah",
+    paymentMethod: "QRIS Sekolah Digital",
     pickupSlot: "Istirahat 2 (12.00 - 12.30)",
+    deliveryMethod: "ambil",
+    deliveryFee: 0,
     createdAt: "11:55",
     estimatedMinutes: 9
   }

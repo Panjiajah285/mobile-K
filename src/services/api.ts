@@ -276,3 +276,121 @@ export function clearApiLogs() {
   apiLogs = [];
   listeners.forEach((l) => l([]));
 }
+
+// ============================================================
+// MODUL 3: EXTERNAL API FETCH, INTERFACE, .then(), .resolve(), .reject()
+// ============================================================
+
+export interface ExternalRecipe {
+  id: number;
+  name: string;
+  cuisine: string;
+  difficulty: string;
+  prepTimeMinutes: number;
+  cookTimeMinutes: number;
+  caloriesPerServing: number;
+  rating: number;
+  image: string;
+  tags: string[];
+}
+
+export interface ExternalRecipeResponse {
+  recipes: ExternalRecipe[];
+  total: number;
+  source: 'external' | 'fallback';
+}
+
+const FALLBACK_RECIPES: ExternalRecipe[] = [
+  {
+    id: 901,
+    name: 'Nasi Goreng Kampung Spesial',
+    cuisine: 'Indonesian',
+    difficulty: 'Easy',
+    prepTimeMinutes: 10,
+    cookTimeMinutes: 10,
+    caloriesPerServing: 420,
+    rating: 4.9,
+    image: '',
+    tags: ['Favorit', 'Cepat'],
+  },
+  {
+    id: 902,
+    name: 'Soto Ayam Lamongan',
+    cuisine: 'Indonesian',
+    difficulty: 'Medium',
+    prepTimeMinutes: 15,
+    cookTimeMinutes: 25,
+    caloriesPerServing: 310,
+    rating: 4.8,
+    image: '',
+    tags: ['Hangat', 'Sehat'],
+  },
+];
+
+/**
+ * Validasi URL/parameter menggunakan Promise.resolve() dan Promise.reject() (Modul 3).
+ */
+export function validateExternalLimit(limit: number): Promise<number> {
+  if (!Number.isFinite(limit) || limit <= 0 || limit > 20) {
+    return Promise.reject(new Error('Parameter limit harus bernilai antara 1 hingga 20.'));
+  }
+  return Promise.resolve(Math.floor(limit));
+}
+
+/**
+ * Custom Async Function yang mengambil data dari endpoint eksternal (dummyjson.com)
+ * menggunakan kombinasi async/await, .then(), Promise.resolve(), dan Promise.reject()
+ * lalu memetakannya ke objek bertipe Interface ExternalRecipeResponse.
+ */
+export async function fetchExternalMenuInspirations(
+  limit: number = 6
+): Promise<ExternalRecipeResponse> {
+  const validLimit = await validateExternalLimit(limit);
+  const endpoint = `https://dummyjson.com/recipes?limit=${validLimit}`;
+
+  return fetch(endpoint)
+    .then((response) => {
+      if (!response.ok) {
+        return Promise.reject(new Error(`HTTP ${response.status} dari server eksternal`));
+      }
+      return response.json();
+    })
+    .then((json: { recipes?: Partial<ExternalRecipe>[]; total?: number }) => {
+      const recipes: ExternalRecipe[] = (json.recipes || []).map((item, idx) => ({
+        id: item.id ?? idx + 1,
+        name: item.name || 'Resep Kantin',
+        cuisine: item.cuisine || 'Global',
+        difficulty: item.difficulty || 'Easy',
+        prepTimeMinutes: item.prepTimeMinutes ?? 10,
+        cookTimeMinutes: item.cookTimeMinutes ?? 15,
+        caloriesPerServing: item.caloriesPerServing ?? 300,
+        rating: item.rating ?? 4.7,
+        image: item.image || '',
+        tags: Array.isArray(item.tags) ? item.tags : [],
+      }));
+
+      recordLog(
+        'GET',
+        endpoint,
+        null,
+        200,
+        'OK - External API',
+        JSON.stringify({ total: recipes.length, first: recipes[0]?.name })
+      );
+
+      return Promise.resolve<ExternalRecipeResponse>({
+        recipes,
+        total: json.total ?? recipes.length,
+        source: 'external',
+      });
+    })
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      recordLog('GET', endpoint, null, 0, 'Offline Fallback', message);
+      return Promise.resolve<ExternalRecipeResponse>({
+        recipes: FALLBACK_RECIPES,
+        total: FALLBACK_RECIPES.length,
+        source: 'fallback',
+      });
+    });
+}
